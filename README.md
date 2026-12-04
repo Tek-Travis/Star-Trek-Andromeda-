@@ -1040,7 +1040,30 @@ The official responsive-design guidance also supports sizing the canvas through 
 **Next file needed:** please send the current complete file that builds your visible UI—`index.html` if that is where it lives. I’ll inspect it first, preserve the existing gameplay connections, and continue with one complete replacement file at a time.
 
 
+  The routine
+powershell
+cd 'D:\APP-DEV\STAR TREK GAME ANDROMEDA PROJECT\andromeda-threejs\Andromeda Project V4'
+git status --short
+git add -A
+git commit -m "Short note about what changed"
+git push origin main
+Run it from the project folder. The cd line takes you there.
+
+Look at git status --short first. It lists what will be uploaded. Files marked M are modified, ?? are new, and D are deleted.
+
+Write your own commit message. Replace the text in quotes with a short note, like "Fix asteroid flicker".
+
+Wait about 30 seconds after the push. The site updates once the Actions run turns green. Press Ctrl+F5 to bypass your browser's cache.
+
+Before you push
+Test your changes locally first with npm run dev. A push goes live, so a broken change would break the public site until you fix it.
+
+The .gitignore keeps node_modules, dist, .bak and .orig files out of the upload. Files like patch-rocks.ps1 and andromeda-scan.txt aren't ignored, except the scan file. If you don't want a stray file uploaded, check git status --short before you commit.
 
 
-#   S t a r - T r e k - A n d r o m e d a -  
- 
+
+
+
+#   S t a r - T r e k - A n d r o m e d a - 
+ 
+ 
