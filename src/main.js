@@ -1389,7 +1389,7 @@ try {
     { detail: getExpeditionSaveLoadStatus() }
   ));
 
-  Promise.resolve(game.loadShip('/models/CAUSIALITY.glb')).catch(cause => {
+  Promise.resolve(game.loadShip(import.meta.env.BASE_URL + 'models/CAUSIALITY.glb')).catch(cause => {
     reportError(
       `Ship loading error: ${cause?.message || String(cause)}`,
       cause
