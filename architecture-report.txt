@@ -1,0 +1,770 @@
+﻿
+=== FILE TREE (path | KB | lines) ===
+architecture-report.txt | 9.8 KB | 
+index.html | 0.3 KB | 12
+package-lock.json | 34.8 KB | 
+package.json | 0.3 KB | 17
+README.md | 34.9 KB | 
+VALIDATION.json | 0.3 KB | 24
+public\models\README.txt | 0.2 KB | 
+public\models\uss_voyager_4k_textures_star_trek_intrepid.glb | 17221.8 KB | 
+src\cargo.js | 11.6 KB | 193
+src\engineering.js | 10.6 KB | 177
+src\galaxy.js | 40 KB | 487
+src\gameStore.js | 23 KB | 335
+src\main.js | 13.6 KB | 486
+src\navigation.js | 24.4 KB | 846
+src\saveLoad.js | 15.9 KB | 492
+src\scene.js | 26.7 KB | 854
+src\ship.js | 36.1 KB | 464
+src\simulation.js | 4.8 KB | 117
+src\state.js | 1.8 KB | 45
+src\style.css | 3.8 KB | 58
+src\ui.js | 50.9 KB | 1293
+src\uiRenderer.js | 13.5 KB | 203
+src\world.js | 1.2 KB | 24
+
+=== package.json ===
+{
+  "name": "andromeda-explorers",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "three": "0.170.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}
+
+=== vite config ===
+
+=== index.html (script/link/importmap/canvas/panel ids) ===
+9: <canvas id="game" aria-label="Andromeda game view"></canvas>
+10: <script type="module" src="/src/ui.js"></script>
+
+=== IMPORTS / EXPORTS per JS file ===
+--- src\cargo.js
+  1: import { ship } from './state.js';
+  46: export const CARGO_CONTRACT_VERSION=1;
+  47: export const CARGO_EVENTS=Object.freeze({
+  54: export function createInitialCargoState(options={}){
+  73: export function validateCargoState(s){
+  111: export function planCargoConsumption(cargo,{itemID,amount,reason}={}){
+  121: export function registerCargo(store,{getFoodDemand=()=>({crew:ship.crew,efficiency:ship.efficiency})}={}){
+  162: export function getCargoFoodPercent(snapshot){return requireCargo(snapshot).items.food.amount;}
+  163: export function getCargoInventory(snapshot){
+  173: export function getCargoPanel(snapshot){
+  193: export function getCargoEventDescription(event){
+--- src\engineering.js
+  1: import {
+  24: export const ENGINEERING_CONTRACT_VERSION=1;
+  25: export const ENGINEERING_COMMANDS=Object.freeze({
+  93: export function getEngineeringPanel(snapshot){
+  151: export function getEngineeringEventDescription(event){
+  166: export function repairMaterialCost(skillLevel){return getRepairMaterialCost(skillLevel);}
+  169: export function createInitialEngineeringState(){
+  172: export function registerEngineering(){
+  175: export function validateEngineeringState(){
+  178: export function getEngineeringInventory(){
+--- src\galaxy.js
+  1: import * as THREE from 'three';
+  16: export function createGalaxy(scene,radius){
+--- src\gameStore.js
+  1: import { ship as sharedShip } from './state.js';
+  28: export const GAME_STORE_SCHEMA_VERSION = 1;
+  29: export const GAME_SAVE_FORMAT = 'andromeda-game-save';
+  88: export function createGameStore({initialState,bindShip=null}={}) {
+  326: export function initializeGameStore({initialState=null,bindLegacyShip=true}={}) {
+  339: export function getGameStore(){if(!activeStore)throw new Error('Central game store is not initialized.');return activeStore;}
+  340: export function isGameStoreInitialized(){return activeStore!==null;}
+  341: export function disposeGameStore(){activeStore?.dispose();activeStore=null;}
+--- src\main.js
+  1: import './style.css';
+  2: import { ship, keys } from './state.js';
+  3: import {
+  9: import { createScene } from './scene.js';
+  10: import {
+  15: import {
+  20: import {
+  64: export const GAME_RUNTIME_VERSION = 4;
+--- src\navigation.js
+  1: import * as THREE from 'three';
+  2: import { ship, keys, TILT_Y, GALAXY_RADIUS } from './state.js';
+  24: export const NAVIGATION_VERSION = 3;
+  25: export const NAVIGATION_EXPEDITION_SCHEMA = 1;
+  26: export const NAVIGATION_CAMERA_VERSION = 1;
+  308: export function configureNavigation({
+  615: export function navigateTo(systemID) {
+  649: export function cancelNavigation(
+  664: export function getAutopilotInput() {
+  704: export function updateDiscovery(previousPosition = null) {
+  737: export function getDiscoveryRecords() {
+  741: export function getNavigationState() {
+  759: export function exportDiscoveryJSON() {
+  771: export function captureNavigationSnapshot() {
+  788: export function validateNavigationSnapshot(snapshot) {
+  859: export function applyNavigationSnapshot(snapshot, options = {}) {
+  901: export function notifyNavigationRestored() {
+  944: export function updateNavigationDisplay() {
+  1002: export function disposeNavigation() {
+--- src\saveLoad.js
+  1: import { createGameStore } from './gameStore.js';
+  2: import { validateShipSystemsState } from './ship.js';
+  3: import { validateCargoState } from './cargo.js';
+  43: export const EXPEDITION_SAVE_VERSION = 1;
+  44: export const EXPEDITION_SAVE_FORMAT = 'andromeda-expedition-save';
+  45: export const EXPEDITION_SAVE_KEY = 'andromeda.expedition.v1';
+  456: export function configureExpeditionSaveLoad({
+  483: export function getExpeditionSaveLoadStatus() {
+  497: export function validateExpeditionSave(input) {
+  513: export function saveExpedition() {
+  532: export function loadExpedition() {
+  550: export function exportExpeditionJSON() {
+  572: export function importExpeditionJSON(text) {
+--- src\scene.js
+  1: import * as THREE from 'three';
+  2: import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+  3: import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+  4: import { createGalaxy } from './galaxy.js';
+  5: import { ship, keys, TILT_Y, GALAXY_RADIUS } from './state.js';
+  27: export const SCENE_CAMERA_VERSION = 2;
+  42: export function createScene() {
+--- src\ship.js
+  1: import { ship as shipState, TILT_Y } from './state.js';
+  2: import { initializeGameStore, getGameStore, isGameStoreInitialized } from './gameStore.js';
+  3: import { createInitialCargoState, registerCargo, validateCargoState, planCargoConsumption } from './cargo.js';
+  45: export const SHIP_IDENTITY=Object.freeze({
+  52: export const DEFAULT_BALANCE=Object.freeze({
+  112: export function getInstalledSystemDefinitions(){return clone(DEFINITIONS);}
+  133: export function validateShipSystemsState(s){
+  192: export function getRepairMaterialCost(skillLevel=0,partsPerJob=1){
+  198: export function initializeShipSystems(options={}){
+  266: export function getShipSystemsSnapshot(){return clone(state());}
+  267: export function getCargoSnapshot(){return clone(requireStore().getDomain('cargo'));}
+  268: export function getShipStore(){return requireStore();}
+  269: export function isShipSystemsInitialized(){return Boolean(ownerStore&&isGameStoreInitialized()&&getGameStore()===ownerStore);}
+  270: export function setShipEnvironment(environment,commandID){return dispatch('ship.setEnvironment',{environment:environment??null},commandID);}
+  271: export function setSystemMode(systemID,mode,commandID){return dispatch('ship.setSystemMode',{systemID:systemID??null,mode:mode??null},commandID);}
+  272: export function setPowerRequest(systemID,amount,commandID){return dispatch('ship.setPowerRequest',{systemID:systemID??null,amount:amount??null},commandID);}
+  273: export function setShieldsRaised(raised,commandID){return dispatch('ship.setShieldsRaised',{raised:raised??null},commandID);}
+  274: export function firePhasers({arrayID='phaser-1',target=null,commandID}={}){return dispatch('ship.firePhasers',{arrayID,target},commandID);}
+  275: export function fireTorpedo({launcherID='torpedo-forward-1',target=null,commandID}={}){return dispatch('ship.fireTorpedo',{launcherID,target},commandID);}
+  276: export function applyIncomingDamage({impactID=null,amount=null,systemID=null}={}){
+  279: export function reportDamageIncident({incidentID=null,type=null,deck=null,location=''}={}){
+  282: export function connectCrewRepairRoster(resolver){
+  285: export function startSystemRepair({systemID=null,assignmentID=null,commandID}={}){
+  288: export function updateShipSystems(dt){
+  294: export function drainShipEvents(){requireStore();const out=deliveredEvents;deliveredEvents=[];return clone(out);}
+  295: export function drainShipEffects(){
+--- src\simulation.js
+  1: import { ship, keys, TILT_Y, GALAXY_RADIUS } from './state.js';
+  2: import { getAutopilotInput, updateDiscovery } from './navigation.js';
+  26: export const GALAXY_SIMULATION_VERSION = 3;
+  29: export let dockedBase = null;
+  31: export function showToast(message) {
+  39: export function triggerScan() {
+  63: export function update(dt) {
+--- src\state.js
+  2: export const TILT_Y = 0.56;
+  3: export const GALAXY_RADIUS = 9500;
+  26: export const ship = {
+  52: export const keys = {};
+--- src\ui.js
+  1: import { ship, keys } from './state.js';
+  2: import {
+  6: import { mountManagementPanel } from './uiRenderer.js';
+  7: import {
+  10: import { getCargoPanel, getCargoEventDescription } from './cargo.js';
+  11: import { getGameStore, isGameStoreInitialized } from './gameStore.js';
+  12: import {
+  46: export const MANAGEMENT_UI_VERSION = 4;
+  80: export function isManagementOpen() {
+  83: export function openManagement(section = 'overview') {
+  86: export function closeManagement() {
+  89: export function toggleManagement() {
+  92: export function connectGameStore(store) {
+  98: export function reportCrew(message, options = {}) {
+  101: export function reportOperations(message, options = {}) {
+  105: export function createUI() {
+--- src\uiRenderer.js
+  15: export const UI_RENDERER_CONTRACT_VERSION = 1;
+  89: export function mountManagementPanel(container,{dispatch=null,onError=null,locale=undefined}={}){
+--- src\world.js
+  27: export { galaxyCanvas, gasClouds, bodies, resources };
+
+=== CLASSES AND TOP-LEVEL FUNCTIONS ===
+src\cargo.js:43: const own=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
+src\cargo.js:45: const deny=(code,message)=>({ok:false,code,message});
+src\cargo.js:54: export function createInitialCargoState(options={}){
+src\cargo.js:67: class7Torpedoes:{amount:torpedoes,capacity:null,unit:'torpedoes'},
+src\cargo.js:73: export function validateCargoState(s){
+src\cargo.js:83: function requireCargo(snapshot){
+src\cargo.js:87: function validateDemand(demand){
+src\cargo.js:90: function validStep(p){
+src\cargo.js:94: function foodUse(amount,dt,crew,efficiency){
+src\cargo.js:95: const requested=(.0001+crew*.0001)*efficiency*dt;
+src\cargo.js:99: function validConsumption(p){
+src\cargo.js:111: export function planCargoConsumption(cargo,{itemID,amount,reason}={}){
+src\cargo.js:121: export function registerCargo(store,{getFoodDemand=()=>({crew:ship.crew,efficiency:ship.efficiency})}={}){
+src\cargo.js:162: export function getCargoFoodPercent(snapshot){return requireCargo(snapshot).items.food.amount;}
+src\cargo.js:163: export function getCargoInventory(snapshot){
+src\cargo.js:173: export function getCargoPanel(snapshot){
+src\cargo.js:193: export function getCargoEventDescription(event){
+src\engineering.js:37: function requireShip(snapshot){
+src\engineering.js:45: function quantity(value){
+src\engineering.js:49: function resource(id,label,value,capacity,unit){return {id,type:'resource',label,value,capacity,unit};}
+src\engineering.js:50: function statusItem(id,label,status){return {id,type:'system',label,status,actions:[]};}
+src\engineering.js:51: function labelStatus(value){
+src\engineering.js:57: function operatingStatus(s,d){
+src\engineering.js:68: function modeActions(s,d){
+src\engineering.js:80: function equipment(s,id){
+src\engineering.js:93: export function getEngineeringPanel(snapshot){
+src\engineering.js:151: export function getEngineeringEventDescription(event){
+src\engineering.js:166: export function repairMaterialCost(skillLevel){return getRepairMaterialCost(skillLevel);}
+src\engineering.js:169: export function createInitialEngineeringState(){
+src\engineering.js:172: export function registerEngineering(){
+src\engineering.js:175: export function validateEngineeringState(){
+src\engineering.js:178: export function getEngineeringInventory(){
+src\galaxy.js:16: export function createGalaxy(scene,radius){
+src\galaxy.js:167: function get(object,path){return path.split('.').reduce((o,k)=>o?.[k],object);}
+src\galaxy.js:168: function put(object,path,value){const p=path.split('.'),key=p.pop();p.reduce((o,k)=>o[k],object)[key]=value;}
+src\galaxy.js:169: function rng(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);
+src\galaxy.js:171: const smooth=(a,b,x)=>{const t=THREE.MathUtils.clamp((x-a)/(b-a),0,1);return t*t*(3-2*t);};
+src\galaxy.js:172: function texture(kind){const c=document.createElement('canvas');c.width=c.height=128;
+src\galaxy.js:175: const px=(x+.5-64)/64,py=(y+.5-64)/64,r=Math.hypot(px,py),edge=Math.max(0,1-r*r);let a=Math.exp(-r*r*4.5)*edge*edge;
+src\galaxy.js:181: const i=(y*128+x)*4;im.data[i]=im.data[i+1]=im.data[i+2]=255;im.data[i+3]=Math.round(THREE.MathUtils.clamp(a,0,1)*255);
+src\galaxy.js:198: function clearDecorations(){batches.length=0;for(const group of Object.values(decorative)){
+src\galaxy.js:200: function sample(c,random,i,bias=0){const t=Math.sqrt(random())*.97;
+src\galaxy.js:203: function buildClouds(name,kind){const c=settings[name],s=c[kind];if(!s.count)return;
+src\galaxy.js:213: function buildStars(name){const c=settings[name],s=c.stars;if(!s.count)return;
+src\galaxy.js:222: function buildRocks(name){const c=settings[name].asteroids;if(!c.count)return;
+src\galaxy.js:234: function updateRocks(dt){for(const b of batches){const speed=settings[b.name].asteroids.tumbleSpeed;
+src\galaxy.js:256: function positionLayers(){layers.middle.position.set(0,0,0);layers.middle.rotation.set(0,0,0);
+src\galaxy.js:260: function layout(){positionLayers();const c=settings.core;coreGroup.visible=c.visible;coreTint.set(c.color);
+src\galaxy.js:275: function applyFinalControls(){
+src\galaxy.js:283: function beforeRender(...args){if(typeof previousBeforeRender==='function')previousBeforeRender.apply(this,args);if(!disposed)applyFinalControls();}
+src\galaxy.js:285: function rebuild(){if(disposed)return;clearDecorations();for(const name of['bottom','top']){for(const kind of['gas','nebula','dust'])buildClouds(name,kind);buildStars(name);buildRocks(name);}
+src\galaxy.js:291: function define(path,label,min,max,step=0.001,rebuild=true){specs.set(path,{label,min,max,step,rebuild});if(path.endsWith('.count'))countPaths.add(path);}
+src\galaxy.js:316: function validate(source){const result=clone(initial);
+src\galaxy.js:332: function migrate(data){const src=data.galaxy||data;if(src.version===5)return validate(src);
+src\galaxy.js:381: function exportData(){return{...clone(settings),sceneControls:{...APPROVED_SCENE,
+src\galaxy.js:385: function refresh(){for(const[path,f]of fields){const v=get(settings,path);
+src\galaxy.js:388: function save(){if(!ENABLE_GALAXY_EDITOR)return;try{localStorage.setItem(SAVE_KEY,JSON.stringify({galaxy:settings}));saveStatus.textContent='Saved locally in this browser.';}
+src\galaxy.js:396: function linkedCounterpart(path){
+src\galaxy.js:404: function change(path,value){if(!ENABLE_GALAXY_EDITOR)return;
+src\galaxy.js:416: function section(parent,label,open=false){const d=document.createElement('details');d.open=open;const summary=document.createElement('summary');summary.textContent=label;
+src\galaxy.js:418: function text(parent,message){const p=document.createElement('p');p.className='gx-note';p.textContent=message;parent.appendChild(p);}
+src\galaxy.js:419: function numeric(parent,path){const s=specs.get(path),wrapper=document.createElement('div');wrapper.className='gx-field';
+src\galaxy.js:427: function toggle(parent,path,label){const row=document.createElement('label');row.className='gx-row';row.style.padding='6px 0';
+src\galaxy.js:429: function color(parent,path,label){const row=document.createElement('label');row.className='gx-row';row.style.padding='6px 0';const input=document.createElement('input');input.type='color';
+src\galaxy.js:431: function direction(parent,name){const row=document.createElement('label');row.className='gx-row';const input=document.createElement('select');
+src\galaxy.js:434: function outerPanel(name,label){const g=section(body,label,true);toggle(g,`${name}.visible`,'Show this layer');
+src\galaxy.js:469: function update(time,camera,ship){if(disposed)return;currentTime=Number.isFinite(time)?time:0;
+src\galaxy.js:485: function dispose(){if(disposed)return;disposed=true;clearTimeout(timer);panel.remove();if(scene.onBeforeRender===beforeRender)scene.onBeforeRender=previousBeforeRender;
+src\gameStore.js:32: const own = (object,key) => Object.prototype.hasOwnProperty.call(object,key);
+src\gameStore.js:37: function assertData(value,path='value',ancestors=new Set()) {
+src\gameStore.js:56: function copy(value){assertData(value);return JSON.parse(JSON.stringify(value));}
+src\gameStore.js:57: function freeze(value){if(value&&typeof value==='object'){for(const child of Object.values(value))freeze(child);Object.freeze(value);}return value;}
+src\gameStore.js:58: function readonly(value){return freeze(copy(value));}
+src\gameStore.js:59: function stable(value){
+src\gameStore.js:64: function idPart(value,label){if(typeof value!=='string'||!value.trim()||RESERVED.has(value))throw new Error(`${label} must be a nonempty, non-reserved string.`);return value;}
+src\gameStore.js:65: function uniqueID(){return globalThis.crypto?.randomUUID?.() || `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;}
+src\gameStore.js:66: function rejected(code,message){return {ok:false,code,message};}
+src\gameStore.js:67: function synchronous(value,label){if(value&&typeof value.then==='function')throw new Error(`${label} must be synchronous and side-effect-free.`);return value;}
+src\gameStore.js:68: function validateWith(fn,value,context,label){
+src\gameStore.js:73: function inspectWritableBinding(binding,next){
+src\gameStore.js:88: export function createGameStore({initialState,bindShip=null}={}) {
+src\gameStore.js:99: function ensure(){if(disposed)throw new Error('This game store has been disposed.');}
+src\gameStore.js:100: function checkBinding(){
+src\gameStore.js:104: function context(extra={}){return freeze({timelineID,revision,eventSequence,simulationTime,...extra});}
+src\gameStore.js:105: function view(){if(!cachedView)cachedView=readonly(current);return cachedView;}
+src\gameStore.js:106: function auditAuthority(){
+src\gameStore.js:114: function validateState(candidate){
+src\gameStore.js:121: function publish(change){
+src\gameStore.js:131: function applyEvents(draft,proposals,nextTime){
+src\gameStore.js:149: function prepareEffects(proposals,nextRevision){
+src\gameStore.js:159: function commit(draft,proposedEvents,effects,nextTime,commandReceipt=null,kind='command'){
+src\gameStore.js:188: function registerDomain(name,{owner,validate=null,step=null,order=0}={}){
+src\gameStore.js:199: function registerEvent(type,{domain,reduce,validate=null}={}){
+src\gameStore.js:207: function registerCommand(type,{validate=null,decide}={}){
+src\gameStore.js:213: function dispatch({type,payload={},commandID=uniqueID()}={}){
+src\gameStore.js:237: function step(dt){
+src\gameStore.js:260: function subscribe(listener,{immediate=false}={}){
+src\gameStore.js:266: function createSave(){
+src\gameStore.js:273: function restore(save){
+src\gameStore.js:303: function saveToStorage({key=DEFAULT_SAVE_KEY,storage=globalThis.localStorage}={}){
+src\gameStore.js:307: function loadFromStorage({key=DEFAULT_SAVE_KEY,storage=globalThis.localStorage}={}){
+src\gameStore.js:326: export function initializeGameStore({initialState=null,bindLegacyShip=true}={}) {
+src\gameStore.js:339: export function getGameStore(){if(!activeStore)throw new Error('Central game store is not initialized.');return activeStore;}
+src\gameStore.js:340: export function isGameStoreInitialized(){return activeStore!==null;}
+src\gameStore.js:341: export function disposeGameStore(){activeStore?.dispose();activeStore=null;}
+src\main.js:123: function reportError(message, cause) {
+src\main.js:135: function clearKeys() {
+src\main.js:141: function managementOpen() {
+src\main.js:146: function isEditingControl(target) {
+src\main.js:155: function simulationAvailable() {
+src\main.js:159: function navigationAvailable() {
+src\main.js:165: function preventCanvasContextMenu(event) {
+src\main.js:169: function removeCanvasContextMenuHandler() {
+src\main.js:180: function assertWritableRuntimeFields() {
+src\main.js:211: function captureRuntimeSnapshot() {
+src\main.js:238: function validateRuntimeSnapshot(snapshot) {
+src\main.js:321: function applyRuntimeSnapshot(snapshot, { pause = true } = {}) {
+src\navigation.js:37: const clamp = (value, low, high) =>
+src\navigation.js:60: function fingerprint(destinations) {
+src\navigation.js:75: function destination(id) {
+src\navigation.js:79: function manualInput() {
+src\navigation.js:83: function managementOpen() {
+src\navigation.js:88: function emitChange() {
+src\navigation.js:97: function notify(message) {
+src\navigation.js:112: function computeSteering(state, goal, arrivalRadius, tilt) {
+src\navigation.js:152: function validStoredDiscovery(event) {
+src\navigation.js:167: function cleanDiscovery(event, sequence) {
+src\navigation.js:181: function appendStoredDiscovery(event) {
+src\navigation.js:194: function loadHistory() {
+src\navigation.js:235: function saveHistory() {
+src\navigation.js:273: function recordDiscovery(d) {
+src\navigation.js:308: export function configureNavigation({
+src\navigation.js:412: function listen(element, type, handler, options) {
+src\navigation.js:419: function hideHover() {
+src\navigation.js:425: function visibleInHierarchy(object) {
+src\navigation.js:432: function pick(event) {
+src\navigation.js:615: export function navigateTo(systemID) {
+src\navigation.js:649: export function cancelNavigation(
+src\navigation.js:664: export function getAutopilotInput() {
+src\navigation.js:704: export function updateDiscovery(previousPosition = null) {
+src\navigation.js:737: export function getDiscoveryRecords() {
+src\navigation.js:741: export function getNavigationState() {
+src\navigation.js:759: export function exportDiscoveryJSON() {
+src\navigation.js:771: export function captureNavigationSnapshot() {
+src\navigation.js:788: export function validateNavigationSnapshot(snapshot) {
+src\navigation.js:859: export function applyNavigationSnapshot(snapshot, options = {}) {
+src\navigation.js:901: export function notifyNavigationRestored() {
+src\navigation.js:909: function buildSelectionFeedback() {
+src\navigation.js:944: export function updateNavigationDisplay() {
+src\navigation.js:1002: export function disposeNavigation() {
+src\saveLoad.js:56: const own = (object, key) =>
+src\saveLoad.js:67: const failure = (code, message, extra = {}) => ({
+src\saveLoad.js:78: function errorMessage(error) {
+src\saveLoad.js:82: function synchronous(value, label) {
+src\saveLoad.js:89: function assertData(root) {
+src\saveLoad.js:93: function visit(value, path, depth) {
+src\saveLoad.js:158: function detach(value) {
+src\saveLoad.js:169: function requireConnection() {
+src\saveLoad.js:176: function checkAdapter(adapter, label) {
+src\saveLoad.js:191: function validateAdapter(adapter, snapshot, label) {
+src\saveLoad.js:207: function validateManagedSave(managed, store) {
+src\saveLoad.js:252: function validateCandidate(candidate, linked) {
+src\saveLoad.js:278: function captureCandidate(linked) {
+src\saveLoad.js:292: function parseCandidate(input, linked) {
+src\saveLoad.js:305: function remember(result) {
+src\saveLoad.js:315: function operate(code, action) {
+src\saveLoad.js:334: function browserStorage() {
+src\saveLoad.js:349: function applyCandidate(candidate, linked) {
+src\saveLoad.js:384: function recover(label, action) {
+src\saveLoad.js:456: export function configureExpeditionSaveLoad({
+src\saveLoad.js:483: export function getExpeditionSaveLoadStatus() {
+src\saveLoad.js:497: export function validateExpeditionSave(input) {
+src\saveLoad.js:513: export function saveExpedition() {
+src\saveLoad.js:532: export function loadExpedition() {
+src\saveLoad.js:550: export function exportExpeditionJSON() {
+src\saveLoad.js:572: export function importExpeditionJSON(text) {
+src\scene.js:42: export function createScene() {
+src\scene.js:103: function managementOpen() {
+src\scene.js:108: function clearFlightKeys() {
+src\scene.js:112: function minimumDistance() {
+src\scene.js:116: function maximumDistance() {
+src\scene.js:125: function clampDistance(value) {
+src\scene.js:133: function defaultDistance() {
+src\scene.js:145: function behindAzimuth() {
+src\scene.js:157: function wrapAngle(value) {
+src\scene.js:161: function resize() {
+src\scene.js:177: function placeCamera(presentationDt) {
+src\scene.js:234: function stopDrag() {
+src\scene.js:249: function resetCameraView() {
+src\scene.js:258: function wheel(event) {
+src\scene.js:274: function pointerDown(event) {
+src\scene.js:299: function pointerMove(event) {
+src\scene.js:323: function pointerEnd(event) {
+src\scene.js:327: function contextMenu(event) {
+src\scene.js:331: function managementChanged() {
+src\scene.js:378: function prepare(root) {
+src\scene.js:412: function part(
+src\scene.js:444: function measureShip(resetDistance = false) {
+src\scene.js:491: function updateYaw() {
+src\scene.js:503: function resetYaw() {
+src\scene.js:522: function message(text) {
+src\scene.js:526: function disposeModel(root) {
+src\scene.js:554: function stopMixer() {
+src\scene.js:695: function cameraSettingsClick(event) {
+src\scene.js:733: function refreshReadout() {
+src\scene.js:870: function drawRadar() {
+src\scene.js:933: function frame(time, dt) {
+src\scene.js:1005: function dispose() {
+src\ship.js:39: const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+src\ship.js:40: const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+src\ship.js:42: const fail=(code,message)=>({ok:false,code,message});
+src\ship.js:47: classification:'Intrepid-inspired experimental science vessel',
+src\ship.js:64: function def(id,name,category,power=0,mode='off',priority=50,extra={}){
+src\ship.js:112: export function getInstalledSystemDefinitions(){return clone(DEFINITIONS);}
+src\ship.js:113: function requireStore(){
+src\ship.js:116: function state(){return requireStore().getDomain(DOMAIN);}
+src\ship.js:117: function checkProjection(){
+src\ship.js:120: function project(s){shipState.hull=s.hull;projectedHull=s.hull;}
+src\ship.js:121: function emit(s,type,data={}){
+src\ship.js:125: function operable(s,id){return Boolean(s.installed[id]&&s.installed[id].condition>0&&!catalog.get(id)?.locked);}
+src\ship.js:126: function powered(s,id){const x=s.installed[id];return operable(s,id)&&x.mode==='active'&&x.deliveredPower+EPS>=x.requestedPower;}
+src\ship.js:127: function spendBurst(s,cost){
+src\ship.js:133: export function validateShipSystemsState(s){
+src\ship.js:156: function consumeCargo(s,itemID,amount,reason){
+src\ship.js:162: function proposal(root,action){
+src\ship.js:177: function dispatch(type,payload,commandID){
+src\ship.js:185: function assignment(assignmentID,systemID){
+src\ship.js:192: export function getRepairMaterialCost(skillLevel=0,partsPerJob=1){
+src\ship.js:198: export function initializeShipSystems(options={}){
+src\ship.js:218: class7Torpedoes:provision.class7Torpedoes,repairMaterialUnits:provision.repairParts});
+src\ship.js:266: export function getShipSystemsSnapshot(){return clone(state());}
+src\ship.js:267: export function getCargoSnapshot(){return clone(requireStore().getDomain('cargo'));}
+src\ship.js:268: export function getShipStore(){return requireStore();}
+src\ship.js:269: export function isShipSystemsInitialized(){return Boolean(ownerStore&&isGameStoreInitialized()&&getGameStore()===ownerStore);}
+src\ship.js:270: export function setShipEnvironment(environment,commandID){return dispatch('ship.setEnvironment',{environment:environment??null},commandID);}
+src\ship.js:271: export function setSystemMode(systemID,mode,commandID){return dispatch('ship.setSystemMode',{systemID:systemID??null,mode:mode??null},commandID);}
+src\ship.js:272: export function setPowerRequest(systemID,amount,commandID){return dispatch('ship.setPowerRequest',{systemID:systemID??null,amount:amount??null},commandID);}
+src\ship.js:273: export function setShieldsRaised(raised,commandID){return dispatch('ship.setShieldsRaised',{raised:raised??null},commandID);}
+src\ship.js:274: export function firePhasers({arrayID='phaser-1',target=null,commandID}={}){return dispatch('ship.firePhasers',{arrayID,target},commandID);}
+src\ship.js:275: export function fireTorpedo({launcherID='torpedo-forward-1',target=null,commandID}={}){return dispatch('ship.fireTorpedo',{launcherID,target},commandID);}
+src\ship.js:276: export function applyIncomingDamage({impactID=null,amount=null,systemID=null}={}){
+src\ship.js:279: export function reportDamageIncident({incidentID=null,type=null,deck=null,location=''}={}){
+src\ship.js:282: export function connectCrewRepairRoster(resolver){
+src\ship.js:285: export function startSystemRepair({systemID=null,assignmentID=null,commandID}={}){
+src\ship.js:288: export function updateShipSystems(dt){
+src\ship.js:294: export function drainShipEvents(){requireStore();const out=deliveredEvents;deliveredEvents=[];return clone(out);}
+src\ship.js:295: export function drainShipEffects(){
+src\ship.js:299: function targetCheck(s,target,range){
+src\ship.js:305: function weapon(s,p,torpedo){
+src\ship.js:393: function automaticDamageControl(s){
+src\ship.js:400: function generate(s,dt,demand){
+src\ship.js:422: function advanceSystems(s,dt){
+src\ship.js:428: const extra=(s.installed.shields.mode==='active'&&s.shields.charge<s.shields.capacity?b.shieldRechargePerSecond*b.shieldRechargeEnergyPerPoint*dt:0)
+src\simulation.js:31: export function showToast(message) {
+src\simulation.js:39: export function triggerScan() {
+src\simulation.js:45: function disableLegacyStationUI() {
+src\simulation.js:63: export function update(dt) {
+src\ui.js:55: const num = (value, fallback = 0) =>
+src\ui.js:66: function validateStore(store) {
+src\ui.js:80: export function isManagementOpen() {
+src\ui.js:83: export function openManagement(section = 'overview') {
+src\ui.js:86: export function closeManagement() {
+src\ui.js:89: export function toggleManagement() {
+src\ui.js:92: export function connectGameStore(store) {
+src\ui.js:98: export function reportCrew(message, options = {}) {
+src\ui.js:101: export function reportOperations(message, options = {}) {
+src\ui.js:105: export function createUI() {
+src\ui.js:206: const page = (id, contents) =>
+src\ui.js:409: function listen(element, type, handler, options) {
+src\ui.js:416: function clearFlightKeys() {
+src\ui.js:420: function releaseMouseFocus(event) {
+src\ui.js:424: function setText(id, value) {
+src\ui.js:429: function syncUnread() {
+src\ui.js:441: function markRead() {
+src\ui.js:447: function clearSessionReports() {
+src\ui.js:461: function report(message, {
+src\ui.js:508: function panelFailure(key, error) {
+src\ui.js:534: function attachStore(store) {
+src\ui.js:595: function discoverStore() {
+src\ui.js:610: function refreshManagedPanel(key) {
+src\ui.js:676: function eventDescription(event) {
+src\ui.js:716: function refreshStoreHistory() {
+src\ui.js:782: function refreshSaveControls() {
+src\ui.js:805: function showSaveResult(result) {
+src\ui.js:834: function runSaveAction(action) {
+src\ui.js:853: function downloadExpedition() {
+src\ui.js:896: function selectSection(key, focus = false) {
+src\ui.js:919: function setOpen(value, section) {
+src\ui.js:963: function refreshLive() {
+src\uiRenderer.js:21: function copyData(value){
+src\uiRenderer.js:23: function visit(v){
+src\uiRenderer.js:41: function requireID(value,label){if(typeof value!=='string'||!value.trim())throw new Error(`${label} needs a nonempty string ID.`);}
+src\uiRenderer.js:42: function validatePanel(panel){
+src\uiRenderer.js:89: export function mountManagementPanel(container,{dispatch=null,onError=null,locale=undefined}={}){
+src\uiRenderer.js:98: function el(tag,className='',value=null){const node=doc.createElement(tag);if(className)node.className=className;if(value!==null)node.textContent=text(value);return node;}
+src\uiRenderer.js:104: function report(message,error=false){if(dead)return;feedback.textContent=message;feedback.dataset.error=String(error);}
+src\uiRenderer.js:105: function fail(error){report(error?.message||text(error)||'The action failed.',true);if(onError){try{onError(error);}catch(callbackError){console.error('Management-panel error callback failed:',callbackError);}}}
+src\uiRenderer.js:106: function updateLocks(){
+src\uiRenderer.js:127: function itemRecord(spec){
+src\uiRenderer.js:138: function updateItem(record,spec){
+src\uiRenderer.js:174: function render(panel){
+
+=== KEY HOOKS (scene, camera, loop, save, destinations, input) ===
+src\cargo.js:83: function requireCargo(snapshot){
+src\cargo.js:84: const s=snapshot?.cargo,validation=validateCargoState(s);
+src\cargo.js:162: export function getCargoFoodPercent(snapshot){return requireCargo(snapshot).items.food.amount;}
+src\cargo.js:163: export function getCargoInventory(snapshot){
+src\cargo.js:164: const s=requireCargo(snapshot);
+src\cargo.js:173: export function getCargoPanel(snapshot){
+src\cargo.js:174: const inventory=getCargoInventory(snapshot);
+src\engineering.js:15: * Input is the complete store snapshot {shipSystems, cargo}. Engineering reads
+src\engineering.js:37: function requireShip(snapshot){
+src\engineering.js:38: const s=snapshot?.shipSystems;
+src\engineering.js:93: export function getEngineeringPanel(snapshot){
+src\engineering.js:94: const s=requireShip(snapshot),b=s.balance,r=s.resources;
+src\engineering.js:131: integration:{galaxyPropulsionResourcesIntegrated:false,crewAssignmentControlsIntegrated:false,
+src\engineering.js:146: 'Galaxy propulsion has not yet been connected to managed fuel or power. There is no legacy flight-fuel meter in this presentation.',
+src\galaxy.js:4: const ENABLE_GALAXY_EDITOR = false;
+src\galaxy.js:5: const SAVE_KEY = 'andromeda.galaxy.editor.v5';
+src\galaxy.js:8: "destinationBrightness": 1,
+src\galaxy.js:9: "destinationTwinkle": 1,
+src\galaxy.js:10: "destinationTwinkleSpeed": 3,
+src\galaxy.js:11: "destinationSize": 1,
+src\galaxy.js:16: export function createGalaxy(scene,radius){
+src\galaxy.js:17: if(!Number.isFinite(radius)||radius<=0)throw new Error('Invalid galaxy radius.');
+src\galaxy.js:22: "seed": 194726,
+src\galaxy.js:151: "destinationBrightness": 1,
+src\galaxy.js:152: "destinationTwinkle": 1,
+src\galaxy.js:153: "destinationTwinkleSpeed": 3,
+src\galaxy.js:154: "destinationSize": 1,
+src\galaxy.js:161: const root=new THREE.Group();root.name='Galaxy v5';scene.add(root);
+src\galaxy.js:164: for(const[name,group]of Object.entries(layers)){group.name=`${name} galaxy layer`;root.add(group);if(decorative[name])group.add(decorative[name]);}
+src\galaxy.js:169: function rng(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);
+src\galaxy.js:204: const random=rng(settings.seed+(name==='top'?1009:0)+{gas:11,nebula:37,dust:71}[kind]),dust=kind==='dust';
+src\galaxy.js:214: const random=rng(settings.seed+(name==='top'?1110:101)),p=new Float32Array(s.count*3),colors=new Float32Array(s.count*3);
+src\galaxy.js:223: const random=rng(settings.seed+(name==='bottom'?211:1231)),records=[],color=new THREE.Color();
+src\galaxy.js:237: const destinations=[],destinationColors=[];
+src\galaxy.js:241: destinations.push({id:`AND-${String(i+1).padStart(3,'0')}`,x,y,exploration:'unvisited',star,phase:i*2.71});destinationColors.push(star.material.color.clone());}
+src\galaxy.js:255: let destinationBaseSize=radius*.012;
+src\galaxy.js:266: // scene.js reapplies its own light/star values after galaxy.update(). A scene
+src\galaxy.js:279: destinations.forEach((d,i)=>{d.star.visible=c.visible;const phase=currentTime*c.twinkleSpeed+d.phase;
+src\galaxy.js:281: d.star.material.opacity=1;d.star.material.color.copy(destinationColors[i]).multiplyScalar(c.brightness*modulation);d.star.scale.setScalar(destinationBaseSize*c.size);});
+src\galaxy.js:308: define('middle.contacts.brightness','Destination brightness',0,4,.001,false);define('middle.contacts.twinkleDepth','Twinkle depth',0,1,.001,false);
+src\galaxy.js:309: define('middle.contacts.twinkleSpeed','Twinkle speed — radians/second',0,10,.001,false);define('middle.contacts.size','Destination glow size',.1,5,.001,false);
+src\galaxy.js:322: if(Number.isInteger(source?.seed))result.seed=source.seed;return result;}
+src\galaxy.js:323: let saveMessage='Final approved galaxy settings loaded from this file.';
+src\galaxy.js:326: if(ENABLE_GALAXY_EDITOR){
+src\galaxy.js:327: try{const text=localStorage.getItem(SAVE_KEY);if(text){settings=validate(JSON.parse(text).galaxy);saveMessage='Restored this browser’s saved V5 settings.';}}
+src\galaxy.js:332: function migrate(data){const src=data.galaxy||data;if(src.version===5)return validate(src);
+src\galaxy.js:333: if(!src.top||!src.bottom)throw new Error('Full galaxy settings are required, not sceneControls alone.');
+src\galaxy.js:348: for(const[k,s]of[['brightness','destinationBrightness'],['twinkleDepth','destinationTwinkle'],['twinkleSpeed','destinationTwinkleSpeed'],['size','destinationSize']])result.middle.contacts[k]=sc[s]??result.middle.contacts[k];}
+src\galaxy.js:351: document.getElementById('galaxy-tuning-panel')?.remove();
+src\galaxy.js:352: const panel=document.createElement('section');panel.id='galaxy-tuning-panel';panel.hidden=!ENABLE_GALAXY_EDITOR;panel.inert=!ENABLE_GALAXY_EDITOR;
+src\galaxy.js:353: panel.setAttribute('aria-label','Galaxy appearance studio');
+src\galaxy.js:354: panel.setAttribute('aria-hidden',String(!ENABLE_GALAXY_EDITOR));
+src\galaxy.js:356: if(!ENABLE_GALAXY_EDITOR)panel.style.display='none';
+src\galaxy.js:358: #galaxy-tuning-panel *{box-sizing:border-box}
+src\gameStore.js:7: * replace state.js, change the galaxy, or migrate existing modules.
+src\gameStore.js:14: * notifies readers. UI and scene modules read frozen snapshots and send commands.
+src\gameStore.js:16: * This is snapshot-backed state with an ordered event history. Continuous events
+src\gameStore.js:18: * Save recovery uses a COMPLETE snapshot, including simulation time and pending
+src\gameStore.js:19: * domain jobs stored in state. Restore never reruns commands or plays old shots.
+src\gameStore.js:24: * transient (the default), and are discarded on restore.
+src\gameStore.js:263: if(immediate)listener(freeze({kind:'snapshot',revision,simulationTime,state:view(),events:[],effectIDs:[]}));
+src\gameStore.js:271: recovery:'complete-snapshot',historyContainsAllStateChanges:!transientChanges});
+src\gameStore.js:273: function restore(save){
+src\gameStore.js:274: ensure();if(busy)return rejected('transaction-busy','Cannot restore during a transaction.');
+src\gameStore.js:297: publication=freeze({kind:'restore',revision,simulationTime,state:view(),events:[],effectIDs:outbox.map(e=>e.effectID)});
+src\gameStore.js:299: }catch(error){result=rejected('restore-failed',error.message||String(error));}
+src\gameStore.js:303: function saveToStorage({key=DEFAULT_SAVE_KEY,storage=globalThis.localStorage}={}){
+src\gameStore.js:307: function loadFromStorage({key=DEFAULT_SAVE_KEY,storage=globalThis.localStorage}={}){
+src\gameStore.js:308: try{idPart(key,'Save key');if(!storage?.getItem)throw new Error('Browser storage is unavailable.');const raw=storage.getItem(key);if(raw===null)return rejected('save-not-found','No saved game exists at that key.');return restore(JSON.parse(raw));}
+src\gameStore.js:317: auditAuthority,createSave,restore,saveToStorage,loadFromStorage,
+src\main.js:4: update as updateGalaxySimulation,
+src\main.js:7: GALAXY_SIMULATION_VERSION
+src\main.js:34: * Leave galaxy.js, scene.js, state.js, simulation.js, ship.js, Cargo,
+src\main.js:42: *   updateGalaxySimulation(dt) advances flight, discovery, and scan timing.
+src\main.js:47: *   inputs, and elapsed scene time. Managed food/hull/systems restore through
+src\main.js:52: *   Restores onto the existing ship object.
+src\main.js:211: function captureRuntimeSnapshot() {
+src\main.js:238: function validateRuntimeSnapshot(snapshot) {
+src\main.js:245: !plain(snapshot)
+src\main.js:246: || snapshot.format !== RUNTIME_SAVE_FORMAT
+src\main.js:247: || snapshot.schemaVersion !== RUNTIME_SAVE_SCHEMA
+src\main.js:249: return 'Unsupported runtime snapshot format or version.';
+src\main.js:253: !finite(snapshot.elapsed)
+src\main.js:254: || snapshot.elapsed < 0
+src\main.js:255: || snapshot.elapsed > Number.MAX_SAFE_INTEGER
+src\main.js:260: if (!plain(snapshot.flight) || !plain(snapshot.personnel)) {
+src\main.js:265: if (!finite(snapshot.flight[key])) {
+src\main.js:271: if (Math.abs(snapshot.flight[key]) > MAX_FLIGHT_MAGNITUDE) {
+src\main.js:277: Math.abs(snapshot.flight.angle) > MAX_HEADING_MAGNITUDE
+src\main.js:278: || Math.abs(snapshot.flight.bank) > 1
+src\main.js:284: snapshot.flight.scanTimer < 0
+src\main.js:285: || snapshot.flight.scanTimer > MAX_SCAN_SECONDS
+src\main.js:290: const personnel = snapshot.personnel;
+src\main.js:321: function applyRuntimeSnapshot(snapshot, { pause = true } = {}) {
+src\main.js:322: const valid = validateRuntimeSnapshot(snapshot);
+src\main.js:337: ship[key] = snapshot.flight[key];
+src\main.js:341: ship[key] = snapshot.personnel[key];
+src\main.js:348: elapsed = snapshot.elapsed;
+src\main.js:352: // The existing animation loop presents the restored state while paused.
+src\main.js:372: window.addEventListener('keydown', event => {
+src\main.js:440: GALAXY_SIMULATION_VERSION !== 3
+src\main.js:475: destinations: game.destinations,
+src\main.js:492: capture: captureRuntimeSnapshot,
+src\main.js:493: validate: validateRuntimeSnapshot,
+src\main.js:494: apply: applyRuntimeSnapshot
+src\main.js:539: updateGalaxySimulation(dt);
+src\main.js:565: 'Andromeda online · click a destination to navigate · '
+src\navigation.js:2: import { ship, keys, TILT_Y, GALAXY_RADIUS } from './state.js';
+src\navigation.js:5: * Galaxy navigation — expedition persistence + active-camera support.
+src\navigation.js:8: *   scene.js with Galaxy / Chase / Ship orbit views
+src\navigation.js:11: * Existing main.js, ui.js, saveLoad.js, and galaxy.js remain unchanged.
+src\navigation.js:20: * standalone browser database. Restored discoveries are expedition-scoped.
+src\navigation.js:58: let lastMessage = 'Select a destination in the galaxy.';
+src\navigation.js:60: function fingerprint(destinations) {
+src\navigation.js:61: const source = destinations
+src\navigation.js:72: return `galaxy-${(hash >>> 0).toString(16)}`;
+src\navigation.js:75: function destination(id) {
+src\navigation.js:153: const d = event && destination(event.systemID);
+src\navigation.js:168: const d = destination(event.systemID);
+src\navigation.js:201: const raw = localStorage.getItem(SAVE_KEY);
+src\navigation.js:239: const raw = localStorage.getItem(SAVE_KEY);
+src\navigation.js:264: localStorage.setItem(SAVE_KEY, JSON.stringify(database));
+src\navigation.js:309: destinations,
+src\navigation.js:315: discoveryRadius = Math.max(20, GALAXY_RADIUS * .018),
+src\navigation.js:316: arrivalRadius = Math.max(6, GALAXY_RADIUS * .0035)
+src\navigation.js:324: if (!Array.isArray(destinations) || destinations.length !== 25) {
+src\navigation.js:325: throw new Error('Navigation requires exactly 25 destinations.');
+src\navigation.js:354: for (const d of destinations) {
+src\navigation.js:364: 'Destination IDs, coordinates, or clickable objects are invalid.'
+src\navigation.js:382: const objectIDs = new Map(destinations.map(d => [d.star, d.id]));
+src\navigation.js:385: destinations: destinations.slice(),
+src\navigation.js:386: byID: new Map(destinations.map(d => [d.id, d])),
+src\navigation.js:387: fingerprint: fingerprint(destinations),
+src\navigation.js:408: lastMessage = 'Select a destination in the galaxy.';
+src\navigation.js:447: for (const d of destinations) {
+src\navigation.js:456: destinations
+src\navigation.js:476: const d = destination(objectIDs.get(hit.object));
+src\navigation.js:607: capture: captureNavigationSnapshot,
+src\navigation.js:608: validate: validateNavigationSnapshot,
+src\navigation.js:609: apply: applyNavigationSnapshot,
+src\navigation.js:610: afterLoad: notifyNavigationRestored
+src\navigation.js:618: const d = destination(systemID);
+src\navigation.js:642: discovered.has(d.id) ? '' : ' (uncharted test destination)'
+src\navigation.js:674: const d = destination(targetID);
+src\navigation.js:677: cancelNavigation('Destination unavailable.');
+src\navigation.js:719: for (const d of session.destinations) {
+src\navigation.js:763: galaxy: session?.fingerprint ?? null,
+src\saveLoad.js:14: *   gameStore.js — managed domain snapshots, history, receipts, effects.
+src\saveLoad.js:15: *   navigation.js — destination identity, discoveries, selected course.
+src\saveLoad.js:23: *   validate(snapshot) returns true or an error string; it never mutates.
+src\saveLoad.js:24: *   apply(snapshot, options) synchronously applies already-validated data.
+src\saveLoad.js:33: * It never restores into the live store merely to test a candidate.
+src\saveLoad.js:191: function validateAdapter(adapter, snapshot, label) {
+src\saveLoad.js:194: adapter.validate(detach(snapshot)),
+src\saveLoad.js:202: : `${label} snapshot was rejected.`
+src\saveLoad.js:209: throw new Error('Managed store snapshot is missing.');
+src\saveLoad.js:242: const result = sandbox.restore(managed);
+src\saveLoad.js:260: + 'Discovery-only exports and store-only snapshots are not expedition saves.'
+src\saveLoad.js:336: const storage = globalThis.localStorage;
+src\saveLoad.js:373: // The store publishes its restore notice only after flight/navigation
+src\saveLoad.js:376: const restored = linked.store.restore(candidate.managed);
+src\saveLoad.js:378: if (!restored.ok) {
+src\saveLoad.js:379: throw new Error(restored.message);
+src\saveLoad.js:410: const restored = linked.store.restore(backup.managed);
+src\saveLoad.js:411: if (!restored.ok) throw new Error(restored.message);
+src\saveLoad.js:465: for (const method of ['getState', 'createSave', 'restore']) {
+src\saveLoad.js:476: // Check actual startup snapshots before making controls available.
+src\scene.js:2: import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+src\scene.js:4: import { createGalaxy } from './galaxy.js';
+src\scene.js:5: import { ship, keys, TILT_Y, GALAXY_RADIUS } from './state.js';
+src\scene.js:13: * gameStore.js, or galaxy.js.
+src\scene.js:34: destinationBrightness: 1,
+src\scene.js:35: destinationTwinkle: 0.8,
+src\scene.js:36: destinationTwinkleSpeed: 3,
+src\scene.js:37: destinationSize: 1,
+src\scene.js:61: const scene = new THREE.Scene();
+src\scene.js:62: const camera = new THREE.PerspectiveCamera(
+src\scene.js:66: GALAXY_RADIUS * 12
+src\scene.js:225: GALAXY_RADIUS * 12,
+src\scene.js:226: currentDistance + GALAXY_RADIUS * 5
+src\scene.js:354: GALAXY_RADIUS * .45 * controls.coreLight,
+src\scene.js:368: const galaxy = createGalaxy(scene, GALAXY_RADIUS);
+src\scene.js:517: const loader = new GLTFLoader();
+src\scene.js:675: Use the mouse wheel over the galaxy to zoom in or out.
+src\scene.js:676: Left-click still selects destinations.
+src\scene.js:713: editor.id = 'ship-light-destination-controls';
+src\scene.js:725: heading.textContent = 'SHIP / LIGHT / 25 DESTINATIONS';
+src\scene.js:741: ['destinationBrightness', 'Destination brightness', 0, 4, .01],
+src\scene.js:742: ['destinationTwinkle', 'Twinkle depth', 0, .8, .01],
+src\scene.js:743: ['destinationTwinkleSpeed', 'Twinkle speed', 0, 3, .05],
+src\scene.js:744: ['destinationSize', 'Destination glow size', .5, 3, .05],
+src\scene.js:788: copy.textContent = 'Copy combined galaxy + scene settings';
+src\scene.js:797: const galaxyReadout = document.querySelector(
+src\scene.js:798: '#galaxy-tuning-panel textarea[data-galaxy-settings]'
+src\scene.js:799: ) || document.querySelector('#galaxy-tuning-panel textarea');
+src\scene.js:801: if (galaxyReadout) {
+src\scene.js:804: ...JSON.parse(galaxyReadout.value),
+src\scene.js:808: copyStatus.textContent = 'Could not read galaxy JSON.';
+src\scene.js:845: editor.addEventListener('keydown', event => event.stopPropagation());
+src\scene.js:863: const destinationColors = galaxy.destinations.map(
+src\scene.js:879: const scale = Math.min(w, h) * .46 / GALAXY_RADIUS;
+src\scene.js:890: 0, 0, 0, 0, 0, GALAXY_RADIUS * scale
+src\scene.js:899: radar.arc(0, 0, GALAXY_RADIUS * scale, 0, TAU);
+src\scene.js:901: radar.restore();
+src\scene.js:913: for (const d of galaxy.destinations) {
+src\scene.js:963: GALAXY_RADIUS * .45 * controls.coreLight;
+src\scene.js:966: galaxy.update(time, camera, ship);
+src\ship.js:11: * Old snapshots require explicit migration; no existing state is overwritten.
+src\ship.js:19: * step, separately from galaxy simulation. That advances the store ONCE, hence
+src\ship.js:28: * Continuous updates use complete snapshots. Meaningful log events are retained
+src\ship.js:35: const STATE_EVENT='ship.systems.snapshot-updated';
+src\ship.js:113: function requireStore(){
+src\ship.js:116: function state(){return requireStore().getDomain(DOMAIN);}
+src\ship.js:150: if(!['galaxy','solar-system'].includes(s.environment)||!plain(s.shields)||typeof s.shields.raised!=='boolean'||!nonnegative(s.shields.charge)||s.shields.capacity!==b.shieldCapacity||s.shields.charge>s.shields.capacity+EPS)return 'Invalid environment or shields.';
+src\ship.js:178: const store=requireStore();
+src\ship.js:199: if(ownerStore){requireStore();return getShipSystemsSnapshot();}
+src\ship.js:223: identity:clone(SHIP_IDENTITY),initialized:false,time:0,sequence:0,environment:'galaxy',
+src\ship.js:250: if(change.kind==='restore'){deliveredEvents=[];return;}
+src\ship.js:259: get:()=>requireStore().getDomain('cargo').items.food.amount,
+src\ship.js:264: return getShipSystemsSnapshot();
+src\ship.js:266: export function getShipSystemsSnapshot(){return clone(state());}
+src\ship.js:267: export function getCargoSnapshot(){return clone(requireStore().getDomain('cargo'));}
+src\ship.js:268: export function getShipStore(){return requireStore();}
+src\ship.js:289: const store=requireStore();if(!finite(dt)||dt<=0)return getShipSystemsSnapshot();
+src\ship.js:294: export function drainShipEvents(){requireStore();const out=deliveredEvents;deliveredEvents=[];return clone(out);}
+src\ship.js:296: const store=requireStore(),effects=store.peekEffects().filter(e=>e.type.startsWith('ship.effect.'));
+src\ship.js:334: if(!['galaxy','solar-system'].includes(p.environment))return fail('environment','Unsupported flight environment.');
+src\simulation.js:1: import { ship, keys, TILT_Y, GALAXY_RADIUS } from './state.js';
+src\simulation.js:5: * Galaxy-map flight simulation — Cargo migration version.
+src\simulation.js:12: * traveled-segment discovery checks, and visual scan timing. Future galaxy
+src\simulation.js:23: * events and persistent history are owned elsewhere. No galaxy.js changes.
+src\simulation.js:26: export const GALAXY_SIMULATION_VERSION = 3;
+src\simulation.js:118: if (distance > GALAXY_RADIUS) {
+src\simulation.js:119: const correction = Math.min(distance - GALAXY_RADIUS,
+src\simulation.js:120: (distance - GALAXY_RADIUS) * .5 * dt);
+src\state.js:1: // Shared galaxy-flight state. Keep this object identity across all modules.
+src\state.js:3: export const GALAXY_RADIUS = 9500;
+src\state.js:10: * Galaxy motion remains here. Managed ship-system and Cargo quantities live in
+src\state.js:32: // Startup seed, in the existing percentage-point scale. Cargo takes ownership.
+src\ui.js:28: * No changes to galaxy.js, galaxy settings, or the generic renderer.
+src\ui.js:37: *   Export — downloads a snapshot of the current expedition.
+src\ui.js:240: <p class="sm-muted">Galaxy flight, managed ship systems, and Cargo have separate owners and share the game’s running clock.</p>
+src\ui.js:252: <dt>Sector</dt><dd id="ui-quad">—</dd>
+src\ui.js:295: <p class="sm-muted">Select stars directly in the galaxy. Discovery is proximity-based, not granted by clicking. Testing can allow undiscovered destinations.</p>
+src\ui.js:305: <p>Combat is intended for solar systems, not the galaxy map.</p>
+src\ui.js:326: <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys fly. <kbd>Shift</kbd> boosts manual flight. <kbd>E</kbd> emits the scan pulse. <kbd>P</kbd> manually pauses/resumes during normal gameplay. Mouse wheel over the galaxy zooms.</p>
+src\ui.js:549: if (change?.kind === 'restore') {
+src\ui.js:615: const snapshot = connectedStore.getState();
+src\ui.js:618: !snapshot
+src\ui.js:619: || !Object.prototype.hasOwnProperty.call(snapshot, panel.domain)
+src\ui.js:628: const data = panel.adapter(snapshot);
+src\ui.js:815: element.textContent += '\nSnapshot time: ' + when.toLocaleString();
+src\ui.js:1026: ? 'Testing: all 25 destinations are selectable. Discovery still requires proximity.'
+src\ui.js:1027: : 'Automatic travel is limited to discovered destinations.'
+src\ui.js:1046: : '<p>No systems discovered yet. Approach a destination star to record it.</p>';
+src\ui.js:1234: + `File: ${file.name}\nSnapshot time: ${when}\n\n`
+src\uiRenderer.js:3: * No game rules, global selectors, imports, startup, or galaxy changes.
+src\world.js:3: // Galaxy visuals are owned by galaxy.js and created by scene.js:
+src\world.js:6: //   destination stars, and decorative asteroid streams;
+src\world.js:9: // Do not generate a second galaxy, destination list, planets, stations,
+src\world.js:20: // Transparent compatibility placeholder ONLY. It is not a galaxy texture,
+src\world.js:23: const galaxyCanvas = document.createElement('canvas');
+src\world.js:24: galaxyCanvas.width = 1;
+src\world.js:25: galaxyCanvas.height = 1;
+src\world.js:27: export { galaxyCanvas, gasClouds, bodies, resources };

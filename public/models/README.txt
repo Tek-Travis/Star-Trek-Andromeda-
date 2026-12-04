@@ -1,0 +1,1 @@
+Optional: keep your licensed GLB models here. The in-game file picker loads a self-contained GLB from your computer. No ship assets are bundled. Models requiring external resources or KTX2 textures need additional configuration.

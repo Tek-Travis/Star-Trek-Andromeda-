@@ -1,0 +1,1222 @@
+﻿
+##### src\state.js  (lines 1-52 of 52)
+1: // Shared galaxy-flight state. Keep this object identity across all modules.
+2: export const TILT_Y = 0.56;
+3: export const GALAXY_RADIUS = 9500;
+4: 
+5: /**
+6:  * Cargo-coordinated state â€” STAGED migration file.
+7:  * Install with the matching Cargo/ship/Engineering/simulation/navigation/UI/main
+8:  * replacements, not into a partially updated running game.
+9:  *
+10:  * Galaxy motion remains here. Managed ship-system and Cargo quantities live in
+11:  * the central store after initializeShipSystems() runs.
+12:  *
+13:  * There is NO legacy flight-fuel percentage or dilithium field. Reactor fuel is
+14:  * the managed antimatter/deuterium stock owned by ship.js.
+15:  *
+16:  * food is INITIAL PROVISIONING ONLY. ship.js captures it during initialization,
+17:  * then replaces this configurable property with a read-only Cargo getter.
+18:  * No second food stock remains after that handoff. Only Cargo consumes food.
+19:  *
+20:  * systems similarly becomes a read-only view of the managed shipSystems domain.
+21:  * hull remains a legacy view projected by ship.js after managed hull changes.
+22:  * Do not apply hull damage by assigning this field once systems are initialized.
+23:  *
+24:  * Do not import ship.js or cargo.js here; those modules import this state.
+25:  */
+26: export const ship = {
+27:   x: -3600, y: 2400,
+28:   vx: 0, vy: 0,
+29:   angle: -0.6,
+30:   bank: 0,
+31: 
+32:   // Startup seed, in the existing percentage-point scale. Cargo takes ownership.
+33:   food: 100,
+34:   hull: 100,
+35: 
+36:   // Crew roster/assignment ownership is separate; these are current totals only.
+37:   crew: 50,
+38:   maxCrew: 50,
+39: 
+40:   // Retained input to the existing food-consumption formula during migration.
+41:   efficiency: 1.0,
+42: 
+43:   // Compatibility fields only. Legacy mining/docking remain disabled.
+44:   miningPower: 1.0,
+45:   scanTimer: 0,
+46:   miningTarget: null,
+47: 
+48:   // Explicitly initialized and exposed read-only by ship.js, never here.
+49:   systems: null
+50: };
+51: 
+52: export const keys = {};
+
+##### src\simulation.js  (lines 1-128 of 128)
+1: import { ship, keys, TILT_Y, GALAXY_RADIUS } from './state.js';
+2: import { getAutopilotInput, updateDiscovery } from './navigation.js';
+3: 
+4: /**
+5:  * Galaxy-map flight simulation â€” Cargo migration version.
+6:  *
+7:  * STAGED REPLACEMENT: use with the matching ship.js v3, Cargo, navigation,
+8:  * state, UI, Engineering, and main.js replacements. The old navigation/main
+9:  * resource gates must also be removed before the coordinated set is activated.
+10:  *
+11:  * Owns manual/autopilot motion, turning/banking/damping, the outer-map boundary,
+12:  * traveled-segment discovery checks, and visual scan timing. Future galaxy
+13:  * hazards/encounters can detect interactions here and submit outcomes through
+14:  * the appropriate ship/world commands; none are added by this replacement.
+15:  *
+16:  * Does NOT consume resources, block flight for food depletion, update resource
+17:  * meters, initialize ship systems, or advance Cargo/the central store.
+18:  * main.js separately schedules updateShipSystems(dt), which advances Cargo.
+19:  * Food consequences remain a future explicit gameplay decision, not an implicit
+20:  * flight lock. Reactor fuel/power coupling to flight is not invented here.
+21:  *
+22:  * showToast() remains a legacy presentation bridge for callers. Actual ship
+23:  * events and persistent history are owned elsewhere. No galaxy.js changes.
+24:  * main.js owns timestep policy; its existing normal cap is 0.05 seconds.
+25:  */
+26: export const GALAXY_SIMULATION_VERSION = 3;
+27: 
+28: // Retained for compatibility with old imports. No station docking is supported.
+29: export let dockedBase = null;
+30: 
+31: export function showToast(message) {
+32:   const element = document.getElementById('toast');
+33:   if (!element) return;
+34:   element.textContent = String(message);
+35:   element.style.opacity = '1';
+36:   clearTimeout(element._t);
+37:   element._t = setTimeout(() => { element.style.opacity = '0'; }, 2400);
+38: }
+39: export function triggerScan() {
+40:   ship.scanTimer = 2.2;
+41:   // A visual pulse does not grant discovery, cargo, or target information.
+42:   showToast('Subspace scan pulse emitted.');
+43: }
+44: 
+45: function disableLegacyStationUI() {
+46:   dockedBase = null;
+47:   ship.miningTarget = null;
+48:   const panel = document.getElementById('starbase-panel');
+49:   if (panel) panel.style.display = 'none';
+50:   for (const id of ['btn-refuel', 'btn-tank', 'btn-crew']) {
+51:     const button = document.getElementById(id);
+52:     if (!button) continue;
+53:     button.onclick = null;
+54:     button.disabled = true;
+55:   }
+56: }
+57: // Compatibility cleanup only: no mining, docking, or inventory side effects.
+58: disableLegacyStationUI();
+59: if (document.readyState === 'loading') {
+60:   document.addEventListener('DOMContentLoaded', disableLegacyStationUI, { once: true });
+61: }
+62: 
+63: export function update(dt) {
+64:   disableLegacyStationUI();
+65:   if (!Number.isFinite(dt) || dt <= 0) return;
+66: 
+67:   const previousPosition = { x: ship.x, y: ship.y };
+68:   let ax = 0, ay = 0;
+69:   if (keys.KeyW || keys.ArrowUp) ay -= 1;
+70:   if (keys.KeyS || keys.ArrowDown) ay += 1;
+71:   if (keys.KeyA || keys.ArrowLeft) ax -= 1;
+72:   if (keys.KeyD || keys.ArrowRight) ax += 1;
+73: 
+74:   // Navigation cancels a course for ANY manual direction key, even opposing
+75:   // keys with zero net acceleration. Before configuration it returns null.
+76:   const autopilot = getAutopilotInput();
+77:   const automaticFlight = autopilot !== null;
+78:   if (automaticFlight) {
+79:     ax = autopilot.ax;
+80:     ay = autopilot.ay;
+81:     if (autopilot.stop) {
+82:       ship.vx = 0;
+83:       ship.vy = 0;
+84:     }
+85:   } else if (ax !== 0 || ay !== 0) {
+86:     const length = Math.hypot(ax, ay);
+87:     ax /= length;
+88:     ay /= length;
+89:   }
+90: 
+91:   const boosting = Boolean(!automaticFlight
+92:     && (keys.ShiftLeft || keys.ShiftRight)
+93:     && (ax !== 0 || ay !== 0));
+94:   const thrust = boosting ? 10000 : 500;
+95:   if (ax !== 0 || ay !== 0) {
+96:     // Fractional autopilot thrust is essential to matching speed and braking.
+97:     ship.vx += ax * thrust * dt;
+98:     ship.vy += (ay / TILT_Y) * thrust * .65 * dt;
+99:     const targetAngle = Math.atan2(ship.vy * TILT_Y, ship.vx);
+100:     let difference = targetAngle - ship.angle;
+101:     while (difference > Math.PI) difference -= Math.PI * 2;
+102:     while (difference < -Math.PI) difference += Math.PI * 2;
+103:     ship.angle += difference * Math.min(1, dt * 7);
+104:     ship.bank += (Math.max(-.45, Math.min(.45, difference)) - ship.bank)
+105:       * Math.min(1, dt * 6);
+106:   } else {
+107:     ship.bank *= Math.max(0, 1 - dt * 5);
+108:   }
+109: 
+110:   const damping = Math.max(0, 1 - dt * 2.4);
+111:   ship.vx *= damping;
+112:   ship.vy *= damping;
+113:   ship.x += ship.vx * dt;
+114:   ship.y += ship.vy * dt;
+115: 
+116:   // Preserve the existing soft outer boundary. This is not a gravity hazard.
+117:   const distance = Math.hypot(ship.x, ship.y);
+118:   if (distance > GALAXY_RADIUS) {
+119:     const correction = Math.min(distance - GALAXY_RADIUS,
+120:       (distance - GALAXY_RADIUS) * .5 * dt);
+121:     ship.x -= ship.x / distance * correction;
+122:     ship.y -= ship.y / distance * correction;
+123:   }
+124: 
+125:   // Discover across the entire segment, including high-speed manual boost.
+126:   updateDiscovery(previousPosition);
+127:   ship.scanTimer = Math.max(0, (ship.scanTimer || 0) - dt);
+128: }
+
+##### src\main.js  (lines 1-584 of 584)
+1: import './style.css';
+2: import { ship, keys } from './state.js';
+3: import {
+4:   update as updateGalaxySimulation,
+5:   triggerScan,
+6:   showToast,
+7:   GALAXY_SIMULATION_VERSION
+8: } from './simulation.js';
+9: import { createScene } from './scene.js';
+10: import {
+11:   configureNavigation,
+12:   cancelNavigation,
+13:   NAVIGATION_VERSION
+14: } from './navigation.js';
+15: import {
+16:   initializeShipSystems,
+17:   updateShipSystems,
+18:   getShipStore
+19: } from './ship.js';
+20: import {
+21:   configureExpeditionSaveLoad,
+22:   getExpeditionSaveLoadStatus
+23: } from './saveLoad.js';
+24: 
+25: /**
+26:  * Runtime scheduler â€” expedition save/load integration.
+27:  *
+28:  * Coordinated installation:
+29:  *   saveLoad.js
+30:  *   navigation.js with expedition adapter
+31:  *   this main.js
+32:  *   ui.js with expedition controls
+33:  *
+34:  * Leave galaxy.js, scene.js, state.js, simulation.js, ship.js, Cargo,
+35:  * Engineering, gameStore.js, uiRenderer.js, HTML, and stylesheet unchanged.
+36:  *
+37:  * HTML continues to load ui.js, which dynamically imports this entry once.
+38:  * Do not add another script tag or animation loop.
+39:  *
+40:  * Scheduling:
+41:  *   updateShipSystems(dt) advances managed ship systems AND Cargo once.
+42:  *   updateGalaxySimulation(dt) advances flight, discovery, and scan timing.
+43:  *   game.frame() renders/presents the scene.
+44:  *
+45:  * Runtime persistence:
+46:  *   Saves explicit flight fields, current personnel totals, existing formula
+47:  *   inputs, and elapsed scene time. Managed food/hull/systems restore through
+48:  *   the store, never through whole-object assignment to ship.
+49:  *
+50:  * Loading:
+51:  *   Clears held keys.
+52:  *   Restores onto the existing ship object.
+53:  *   Resets the frame clock.
+54:  *   Leaves simulation paused.
+55:  *   Does not advance simulation, play historical effects, or catch up offline.
+56:  *
+57:  * Management visibility never automatically pauses or resumes gameplay.
+58:  * P toggles pause during normal gameplay. Hidden tabs do not advance.
+59:  *
+60:  * Restoration is coordinated synchronous work, not a whole-world transaction.
+61:  * The coordinator validates first and attempts recovery on application failure.
+62:  * A failed game loop is not repaired by loading a save.
+63:  */
+64: export const GAME_RUNTIME_VERSION = 4;
+65: 
+66: const RUNTIME_SAVE_FORMAT = 'andromeda-runtime-state';
+67: const RUNTIME_SAVE_SCHEMA = 1;
+68: 
+69: // Defensive persistence limits, not gameplay balance or map boundaries.
+70: // These keep imported values within numerically reasonable simulation ranges.
+71: const MAX_FLIGHT_MAGNITUDE = 1e12;
+72: const MAX_HEADING_MAGNITUDE = 1e6;
+73: const MAX_SCAN_SECONDS = 2.2 + 1e-9;
+74: 
+75: const FLIGHT_FIELDS = Object.freeze([
+76:   'x',
+77:   'y',
+78:   'vx',
+79:   'vy',
+80:   'angle',
+81:   'bank',
+82:   'scanTimer'
+83: ]);
+84: 
+85: const PERSONNEL_FIELDS = Object.freeze([
+86:   'crew',
+87:   'maxCrew',
+88:   'efficiency',
+89:   'miningPower'
+90: ]);
+91: 
+92: const MANUAL_FLIGHT_CODES = new Set([
+93:   'KeyW',
+94:   'KeyA',
+95:   'KeyS',
+96:   'KeyD',
+97:   'ArrowUp',
+98:   'ArrowDown',
+99:   'ArrowLeft',
+100:   'ArrowRight'
+101: ]);
+102: 
+103: const finite = value =>
+104:   typeof value === 'number' && Number.isFinite(value);
+105: 
+106: const plain = value =>
+107:   value !== null
+108:   && typeof value === 'object'
+109:   && !Array.isArray(value)
+110:   && (
+111:     Object.getPrototypeOf(value) === Object.prototype
+112:     || Object.getPrototypeOf(value) === null
+113:   );
+114: 
+115: let paused = false;
+116: let game = null;
+117: let navigation = null;
+118: let previous = performance.now();
+119: let elapsed = 0;
+120: let loopFailed = false;
+121: let contextMenuCanvas = null;
+122: 
+123: function reportError(message, cause) {
+124:   const panel = document.querySelector('#boot-error');
+125: 
+126:   if (panel) {
+127:     panel.style.display = 'block';
+128:     panel.textContent =
+129:       `${message}\nSee the browser console for details.`;
+130:   }
+131: 
+132:   console.error(message, cause ?? '');
+133: }
+134: 
+135: function clearKeys() {
+136:   for (const key in keys) {
+137:     delete keys[key];
+138:   }
+139: }
+140: 
+141: function managementOpen() {
+142:   return document.querySelector('#hud')?.dataset.managementOpen === 'true'
+143:     || document.querySelector('#ship-management')?.hidden === false;
+144: }
+145: 
+146: function isEditingControl(target) {
+147:   if (!(target instanceof Element)) return false;
+148: 
+149:   return Boolean(
+150:     target.closest('input, button, textarea, select')
+151:     || target.isContentEditable
+152:   );
+153: }
+154: 
+155: function simulationAvailable() {
+156:   return !paused && !document.hidden && !loopFailed;
+157: }
+158: 
+159: function navigationAvailable() {
+160:   // A course continues while management is open if simulation is running.
+161:   // Supply quantities do not determine navigation permission.
+162:   return simulationAvailable();
+163: }
+164: 
+165: function preventCanvasContextMenu(event) {
+166:   event.preventDefault();
+167: }
+168: 
+169: function removeCanvasContextMenuHandler() {
+170:   if (!contextMenuCanvas) return;
+171: 
+172:   contextMenuCanvas.removeEventListener(
+173:     'contextmenu',
+174:     preventCanvasContextMenu
+175:   );
+176: 
+177:   contextMenuCanvas = null;
+178: }
+179: 
+180: function assertWritableRuntimeFields() {
+181:   for (const key of [...FLIGHT_FIELDS, ...PERSONNEL_FIELDS]) {
+182:     const descriptor = Object.getOwnPropertyDescriptor(ship, key);
+183: 
+184:     if (
+185:       !descriptor
+186:       || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+187:       || descriptor.writable !== true
+188:     ) {
+189:       throw new Error(
+190:         `Runtime field ship.${key} is not a writable data property.`
+191:       );
+192:     }
+193:   }
+194: 
+195:   const miningTarget = Object.getOwnPropertyDescriptor(
+196:     ship,
+197:     'miningTarget'
+198:   );
+199: 
+200:   if (
+201:     !miningTarget
+202:     || !Object.prototype.hasOwnProperty.call(miningTarget, 'value')
+203:     || miningTarget.writable !== true
+204:   ) {
+205:     throw new Error(
+206:       'Runtime field ship.miningTarget is not a writable data property.'
+207:     );
+208:   }
+209: }
+210: 
+211: function captureRuntimeSnapshot() {
+212:   if (!game || loopFailed) {
+213:     throw new Error(
+214:       'Runtime saving is unavailable before startup or after a game-loop failure.'
+215:     );
+216:   }
+217: 
+218:   const flight = {};
+219:   const personnel = {};
+220: 
+221:   for (const key of FLIGHT_FIELDS) {
+222:     flight[key] = ship[key];
+223:   }
+224: 
+225:   for (const key of PERSONNEL_FIELDS) {
+226:     personnel[key] = ship[key];
+227:   }
+228: 
+229:   return {
+230:     format: RUNTIME_SAVE_FORMAT,
+231:     schemaVersion: RUNTIME_SAVE_SCHEMA,
+232:     elapsed,
+233:     flight,
+234:     personnel
+235:   };
+236: }
+237: 
+238: function validateRuntimeSnapshot(snapshot) {
+239:   if (!game || loopFailed) {
+240:     return 'Runtime restoration is unavailable before startup or after '
+241:       + 'a game-loop failure. Reload the page before loading an expedition.';
+242:   }
+243: 
+244:   if (
+245:     !plain(snapshot)
+246:     || snapshot.format !== RUNTIME_SAVE_FORMAT
+247:     || snapshot.schemaVersion !== RUNTIME_SAVE_SCHEMA
+248:   ) {
+249:     return 'Unsupported runtime snapshot format or version.';
+250:   }
+251: 
+252:   if (
+253:     !finite(snapshot.elapsed)
+254:     || snapshot.elapsed < 0
+255:     || snapshot.elapsed > Number.MAX_SAFE_INTEGER
+256:   ) {
+257:     return 'Invalid saved runtime elapsed time.';
+258:   }
+259: 
+260:   if (!plain(snapshot.flight) || !plain(snapshot.personnel)) {
+261:     return 'Saved flight or personnel data is missing.';
+262:   }
+263: 
+264:   for (const key of FLIGHT_FIELDS) {
+265:     if (!finite(snapshot.flight[key])) {
+266:       return `Invalid saved flight field: ${key}.`;
+267:     }
+268:   }
+269: 
+270:   for (const key of ['x', 'y', 'vx', 'vy']) {
+271:     if (Math.abs(snapshot.flight[key]) > MAX_FLIGHT_MAGNITUDE) {
+272:       return `Saved flight field ${key} exceeds the supported numeric range.`;
+273:     }
+274:   }
+275: 
+276:   if (
+277:     Math.abs(snapshot.flight.angle) > MAX_HEADING_MAGNITUDE
+278:     || Math.abs(snapshot.flight.bank) > 1
+279:   ) {
+280:     return 'Saved heading or bank exceeds the supported range.';
+281:   }
+282: 
+283:   if (
+284:     snapshot.flight.scanTimer < 0
+285:     || snapshot.flight.scanTimer > MAX_SCAN_SECONDS
+286:   ) {
+287:     return 'Invalid saved scan timing.';
+288:   }
+289: 
+290:   const personnel = snapshot.personnel;
+291: 
+292:   if (
+293:     !Number.isSafeInteger(personnel.crew)
+294:     || !Number.isSafeInteger(personnel.maxCrew)
+295:     || personnel.crew < 0
+296:     || personnel.maxCrew < 0
+297:     || personnel.crew > personnel.maxCrew
+298:   ) {
+299:     return 'Invalid saved personnel totals.';
+300:   }
+301: 
+302:   for (const key of ['efficiency', 'miningPower']) {
+303:     if (
+304:       !finite(personnel[key])
+305:       || personnel[key] < 0
+306:       || personnel[key] > MAX_FLIGHT_MAGNITUDE
+307:     ) {
+308:       return `Invalid saved runtime formula input: ${key}.`;
+309:     }
+310:   }
+311: 
+312:   try {
+313:     assertWritableRuntimeFields();
+314:   } catch (error) {
+315:     return error?.message || String(error);
+316:   }
+317: 
+318:   return true;
+319: }
+320: 
+321: function applyRuntimeSnapshot(snapshot, { pause = true } = {}) {
+322:   const valid = validateRuntimeSnapshot(snapshot);
+323: 
+324:   if (valid !== true) {
+325:     throw new Error(valid);
+326:   }
+327: 
+328:   if (pause !== true) {
+329:     throw new Error('Expedition restoration must leave runtime paused.');
+330:   }
+331: 
+332:   // All validation and descriptor checks finish before live assignments.
+333:   paused = true;
+334:   clearKeys();
+335: 
+336:   for (const key of FLIGHT_FIELDS) {
+337:     ship[key] = snapshot.flight[key];
+338:   }
+339: 
+340:   for (const key of PERSONNEL_FIELDS) {
+341:     ship[key] = snapshot.personnel[key];
+342:   }
+343: 
+344:   // Mining/docking are disabled in the current simulation.
+345:   // No runtime object reference is loaded from a save.
+346:   ship.miningTarget = null;
+347: 
+348:   elapsed = snapshot.elapsed;
+349:   previous = performance.now();
+350: 
+351:   // No game.frame(), navigation order, discovery check, or store step here.
+352:   // The existing animation loop presents the restored state while paused.
+353:   return { ok: true, paused: true };
+354: }
+355: 
+356: window.addEventListener('error', event => {
+357:   reportError(
+358:     `Game error: ${event.message || 'Unknown error'}`,
+359:     event.error
+360:   );
+361: });
+362: 
+363: window.addEventListener('unhandledrejection', event => {
+364:   const reason = event.reason;
+365: 
+366:   reportError(
+367:     `Unhandled game error: ${reason?.message || String(reason)}`,
+368:     reason
+369:   );
+370: });
+371: 
+372: window.addEventListener('keydown', event => {
+373:   // ui.js exclusively owns Escape; it never cancels a course.
+374:   if (event.code === 'Escape' || event.key === 'Escape') return;
+375: 
+376:   if (managementOpen()) {
+377:     clearKeys();
+378:     return;
+379:   }
+380: 
+381:   if (
+382:     isEditingControl(document.activeElement)
+383:     || isEditingControl(event.target)
+384:   ) {
+385:     return;
+386:   }
+387: 
+388:   if (
+389:     ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']
+390:       .includes(event.code)
+391:   ) {
+392:     event.preventDefault();
+393:   }
+394: 
+395:   if (event.code === 'KeyP' && !event.repeat) {
+396:     if (loopFailed) {
+397:       showToast(
+398:         'The game loop has stopped. Reload the page before continuing.'
+399:       );
+400:       return;
+401:     }
+402: 
+403:     paused = !paused;
+404:     clearKeys();
+405:     previous = performance.now();
+406: 
+407:     showToast(
+408:       paused ? 'Paused â€” P to resume' : 'Simulation resumed'
+409:     );
+410:     return;
+411:   }
+412: 
+413:   if (!simulationAvailable()) return;
+414: 
+415:   if (MANUAL_FLIGHT_CODES.has(event.code)) {
+416:     cancelNavigation('Manual flight â€” auto-navigation cancelled.');
+417:   }
+418: 
+419:   keys[event.code] = true;
+420: 
+421:   if (event.code === 'KeyE' && !event.repeat) {
+422:     triggerScan();
+423:   }
+424: });
+425: 
+426: window.addEventListener('keyup', event => {
+427:   keys[event.code] = false;
+428: });
+429: 
+430: window.addEventListener('blur', clearKeys);
+431: window.addEventListener('andromeda:management-changed', clearKeys);
+432: 
+433: document.addEventListener('visibilitychange', () => {
+434:   clearKeys();
+435:   previous = performance.now();
+436: });
+437: 
+438: try {
+439:   if (
+440:     GALAXY_SIMULATION_VERSION !== 3
+441:     || NAVIGATION_VERSION !== 3
+442:   ) {
+443:     throw new Error(
+444:       'Install the matching Cargo-compatible simulation.js '
+445:       + 'and expedition-enabled navigation.js before starting.'
+446:     );
+447:   }
+448: 
+449:   game = createScene();
+450: 
+451:   contextMenuCanvas = game.renderer.domElement;
+452:   contextMenuCanvas.addEventListener(
+453:     'contextmenu',
+454:     preventCanvasContextMenu
+455:   );
+456: 
+457:   // Establish transforms without advancing gameplay.
+458:   game.frame(elapsed, 0);
+459: 
+460:   // This remains the sole managed initialization path.
+461:   initializeShipSystems();
+462: 
+463:   const shipStore = getShipStore();
+464: 
+465:   if (
+466:     shipStore.getDomain('shipSystems').version !== 3
+467:     || shipStore.getDomain('cargo').version !== 1
+468:   ) {
+469:     throw new Error(
+470:       'Startup requires Cargo-coordinated ship systems v3 and Cargo v1.'
+471:     );
+472:   }
+473: 
+474:   navigation = configureNavigation({
+475:     destinations: game.destinations,
+476:     camera: game.camera,
+477:     canvas: game.renderer.domElement,
+478:     canNavigate: navigationAvailable,
+479:     onMessage: showToast,
+480:     allowUndiscoveredTargets: true
+481:   });
+482: 
+483:   if (!navigation.expedition) {
+484:     throw new Error(
+485:       'Install the expedition-enabled navigation.js replacement.'
+486:     );
+487:   }
+488: 
+489:   configureExpeditionSaveLoad({
+490:     store: shipStore,
+491:     runtime: Object.freeze({
+492:       capture: captureRuntimeSnapshot,
+493:       validate: validateRuntimeSnapshot,
+494:       apply: applyRuntimeSnapshot
+495:     }),
+496:     navigation: navigation.expedition
+497:   });
+498: 
+499:   // ui.js registers listeners before dynamically importing this module.
+500:   window.dispatchEvent(new CustomEvent(
+501:     'andromeda:game-store-ready',
+502:     { detail: { store: shipStore } }
+503:   ));
+504: 
+505:   window.dispatchEvent(new CustomEvent(
+506:     'andromeda:save-load-ready',
+507:     { detail: getExpeditionSaveLoadStatus() }
+508:   ));
+509: 
+510:   Promise.resolve(game.loadShip(
+511:     '/models/uss_voyager_4k_textures_star_trek_intrepid.glb'
+512:   )).catch(cause => {
+513:     reportError(
+514:       `Ship loading error: ${cause?.message || String(cause)}`,
+515:       cause
+516:     );
+517:   });
+518: 
+519:   previous = performance.now();
+520: 
+521:   game.renderer.setAnimationLoop(now => {
+522:     if (loopFailed) return;
+523: 
+524:     const dt = Math.min(
+525:       .05,
+526:       Math.max(0, (now - previous) / 1000)
+527:     );
+528: 
+529:     previous = now;
+530: 
+531:     if (document.hidden) return;
+532: 
+533:     try {
+534:       let frameDt = 0;
+535: 
+536:       if (!paused && dt > 0) {
+537:         // One managed step advances ship systems AND Cargo.
+538:         updateShipSystems(dt);
+539:         updateGalaxySimulation(dt);
+540: 
+541:         elapsed += dt;
+542:         frameDt = dt;
+543:       }
+544: 
+545:       game.frame(elapsed, frameDt);
+546:       navigation.frame();
+547:     } catch (cause) {
+548:       loopFailed = true;
+549:       clearKeys();
+550: 
+551:       cancelNavigation(
+552:         'Auto-navigation stopped: the game loop encountered an error.'
+553:       );
+554: 
+555:       game.renderer.setAnimationLoop(null);
+556: 
+557:       reportError(
+558:         `Game loop stopped: ${cause?.message || String(cause)}`,
+559:         cause
+560:       );
+561:     }
+562:   });
+563: 
+564:   showToast(
+565:     'Andromeda online Â· click a destination to navigate Â· '
+566:     + 'WASD cancels course Â· Esc opens management Â· '
+567:     + 'expedition Save/Load available in Settings.'
+568:   );
+569: } catch (cause) {
+570:   loopFailed = true;
+571:   clearKeys();
+572:   navigation?.dispose();
+573:   removeCanvasContextMenuHandler();
+574: 
+575:   if (game) {
+576:     game.renderer.setAnimationLoop(null);
+577:     game.dispose?.();
+578:   }
+579: 
+580:   reportError(
+581:     `Unable to start the game: ${cause?.message || String(cause)}`,
+582:     cause
+583:   );
+584: }
+
+##### src\saveLoad.js  (lines 1-60 of 580)
+1: import { createGameStore } from './gameStore.js';
+2: import { validateShipSystemsState } from './ship.js';
+3: import { validateCargoState } from './cargo.js';
+4: 
+5: /**
+6:  * Full expedition save/load coordinator.
+7:  *
+8:  * Installation:
+9:  *   Add this file alongside the existing modules.
+10:  *   Use with the coordinated navigation.js, main.js, and ui.js replacements.
+11:  *   Do not add an HTML script tag or another animation loop.
+12:  *
+13:  * Ownership:
+14:  *   gameStore.js â€” managed domain snapshots, history, receipts, effects.
+15:  *   navigation.js â€” destination identity, discoveries, selected course.
+16:  *   main.js â€” flight state, elapsed presentation time, pause and frame clock.
+17:  *   this module â€” expedition envelope, preflight, storage, import/export.
+18:  *
+19:  * Importing this module does not initialize a store or alter the running game.
+20:  *
+21:  * Adapter contract:
+22:  *   capture() returns detached JSON-compatible state.
+23:  *   validate(snapshot) returns true or an error string; it never mutates.
+24:  *   apply(snapshot, options) synchronously applies already-validated data.
+25:  *
+26:  * Navigation apply must not notify subscribers or write discovery storage.
+27:  * Its optional afterLoad() publishes the completed navigation restoration.
+28:  *
+29:  * Runtime apply must clear held keys, reset the frame clock, and honor
+30:  * options.pause === true. It must not advance either simulation.
+31:  *
+32:  * Preflight uses an isolated store with the actual domain validators.
+33:  * It never restores into the live store merely to test a candidate.
+34:  *
+35:  * Restoration is coordinated synchronous work, not a cross-module database
+36:  * transaction. The inspected adapters must be side-effect-limited. Unexpected
+37:  * application failures trigger best-effort rollback and leave runtime paused.
+38:  *
+39:  * Legacy UI session reports, DOM state, camera controls, renderer objects,
+40:  * and presentation timers are deliberately not part of this format.
+41:  */
+42: 
+43: export const EXPEDITION_SAVE_VERSION = 1;
+44: export const EXPEDITION_SAVE_FORMAT = 'andromeda-expedition-save';
+45: export const EXPEDITION_SAVE_KEY = 'andromeda.expedition.v1';
+46: 
+47: const MAX_JSON_CHARACTERS = 16 * 1024 * 1024;
+48: const MAX_DATA_DEPTH = 100;
+49: const MAX_DATA_NODES = 1000000;
+50: const RESERVED_KEYS = new Set([
+51:   '__proto__',
+52:   'prototype',
+53:   'constructor'
+54: ]);
+55: 
+56: const own = (object, key) =>
+57:   Object.prototype.hasOwnProperty.call(object, key);
+58: 
+59: const plain = value =>
+60:   value !== null
+
+##### src\saveLoad.js  (lines 450-530 of 580)
+450:   };
+451: }
+452: 
+453: /**
+454:  * Called once by main.js after ship and navigation initialization.
+455:  */
+456: export function configureExpeditionSaveLoad({
+457:   store,
+458:   runtime,
+459:   navigation
+460: } = {}) {
+461:   if (connection) {
+462:     throw new Error('Expedition save/load is already configured.');
+463:   }
+464: 
+465:   for (const method of ['getState', 'createSave', 'restore']) {
+466:     if (typeof store?.[method] !== 'function') {
+467:       throw new Error(`Expedition save/load requires store.${method}().`);
+468:     }
+469:   }
+470: 
+471:   checkAdapter(runtime, 'Runtime adapter');
+472:   checkAdapter(navigation, 'Navigation adapter');
+473: 
+474:   const linked = { store, runtime, navigation };
+475: 
+476:   // Check actual startup snapshots before making controls available.
+477:   validateCandidate(captureCandidate(linked), linked);
+478:   connection = linked;
+479: 
+480:   return getExpeditionSaveLoadStatus();
+481: }
+482: 
+483: export function getExpeditionSaveLoadStatus() {
+484:   return {
+485:     ready: connection !== null,
+486:     busy,
+487:     format: EXPEDITION_SAVE_FORMAT,
+488:     schemaVersion: EXPEDITION_SAVE_VERSION,
+489:     storageKey: EXPEDITION_SAVE_KEY,
+490:     lastResult: lastResult ? { ...lastResult } : null
+491:   };
+492: }
+493: 
+494: /**
+495:  * Read-only preflight. Does not pause or change the running expedition.
+496:  */
+497: export function validateExpeditionSave(input) {
+498:   return operate('expedition-validation-failed', linked => {
+499:     const candidate = parseCandidate(input, linked);
+500: 
+501:     return {
+502:       ok: true,
+503:       message: 'Expedition save is compatible with this running game.',
+504:       savedAt: candidate.savedAt
+505:     };
+506:   });
+507: }
+508: 
+509: /**
+510:  * Save the current expedition to the single browser-local slot.
+511:  * No automatic save is performed by this module.
+512:  */
+513: export function saveExpedition() {
+514:   return operate('expedition-save-failed', linked => {
+515:     const candidate = validateCandidate(captureCandidate(linked), linked);
+516:     const text = JSON.stringify(candidate);
+517: 
+518:     browserStorage().setItem(EXPEDITION_SAVE_KEY, text);
+519: 
+520:     return {
+521:       ok: true,
+522:       message: 'Expedition saved in this browser.',
+523:       savedAt: candidate.savedAt,
+524:       characters: text.length
+525:     };
+526:   });
+527: }
+528: 
+529: /**
+530:  * Validate the browser slot before pausing or applying anything.
+
+##### src\scene.js  (lines 1-110 of 1064)
+1: import * as THREE from 'three';
+2: import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+3: import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+4: import { createGalaxy } from './galaxy.js';
+5: import { ship, keys, TILT_Y, GALAXY_RADIUS } from './state.js';
+6: 
+7: /**
+8:  * Scene presentation â€” single ship-orbit camera.
+9:  *
+10:  * Replaces the multi-camera scene.js.
+11:  *
+12:  * No changes required to navigation.js, main.js, ui.js, saveLoad.js,
+13:  * gameStore.js, or galaxy.js.
+14:  *
+15:  * Camera:
+16:  *   Perspective, centered on the ship.
+17:  *   Right-drag rotates the view without steering.
+18:  *   Mouse wheel zooms from close inspection to the previous wide range.
+19:  *   Starts behind/above the ship but does not automatically turn with it.
+20:  *
+21:  * Camera input/interpolation works while gameplay is paused.
+22:  * No new animation loop or simulation updates.
+23:  *
+24:  * Settings contains Reset camera only; other camera modes are removed.
+25:  * Camera preferences remain session-only, outside expedition saves.
+26:  */
+27: export const SCENE_CAMERA_VERSION = 2;
+28: 
+29: const ENABLE_SCENE_EDITOR = false;
+30: const DEFAULT_MODEL_YAW = 270;
+31: 
+32: const APPROVED_SCENE_CONTROLS = Object.freeze({
+33:   shipScale: 0.25,
+34:   destinationBrightness: 1,
+35:   destinationTwinkle: 0.8,
+36:   destinationTwinkleSpeed: 3,
+37:   destinationSize: 1,
+38:   coreLight: 8,
+39:   ambientFill: 2
+40: });
+41: 
+42: export function createScene() {
+43:   const TAU = Math.PI * 2;
+44:   const canvas = document.querySelector('#game');
+45: 
+46:   if (!canvas) throw new Error('Missing #game canvas.');
+47: 
+48:   const renderer = new THREE.WebGLRenderer({
+49:     canvas,
+50:     antialias: true,
+51:     powerPreference: 'high-performance'
+52:   });
+53: 
+54:   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+55:   renderer.setClearColor(0x050719);
+56:   renderer.outputColorSpace = THREE.SRGBColorSpace;
+57:   renderer.toneMapping = THREE.ACESFilmicToneMapping;
+58:   renderer.toneMappingExposure = 1.3;
+59:   renderer.shadowMap.enabled = false;
+60: 
+61:   const scene = new THREE.Scene();
+62:   const camera = new THREE.PerspectiveCamera(
+63:     45,
+64:     Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight),
+65:     .02,
+66:     GALAXY_RADIUS * 12
+67:   );
+68:   camera.name = 'Ship orbit camera';
+69: 
+70:   const controls = ENABLE_SCENE_EDITOR
+71:     ? { ...APPROVED_SCENE_CONTROLS }
+72:     : APPROVED_SCENE_CONTROLS;
+73: 
+74:   let disposed = false;
+75:   let width = Math.max(1, window.innerWidth);
+76:   let height = Math.max(1, window.innerHeight);
+77:   let lastPresentationTime = performance.now();
+78: 
+79:   const target = new THREE.Vector3();
+80:   const viewOffset = new THREE.Vector3();
+81:   const bounds = new THREE.Box3();
+82:   const boundingSphere = new THREE.Sphere();
+83:   const rootWorld = new THREE.Vector3();
+84: 
+85:   let modelRadius = 12;
+86:   let measuredScale = controls.shipScale;
+87:   let orbitDistance = 55;
+88:   let currentDistance = 55;
+89:   let orbitAzimuth = 0;
+90:   let orbitElevation = .38;
+91:   let currentAzimuth = 0;
+92:   let currentElevation = .38;
+93:   let snapView = true;
+94:   let drag = null;
+95: 
+96:   let loaded = null;
+97:   let mixer = null;
+98:   let loadId = 0;
+99: 
+100:   const minimumElevation = -Math.PI / 2 + .035;
+101:   const maximumElevation = Math.PI / 2 - .035;
+102: 
+103:   function managementOpen() {
+104:     return document.querySelector('#hud')?.dataset.managementOpen === 'true'
+105:       || document.querySelector('#ship-management')?.hidden === false;
+106:   }
+107: 
+108:   function clearFlightKeys() {
+109:     for (const key in keys) delete keys[key];
+110:   }
+
+##### src\scene.js  (lines 330-380 of 1064)
+330: 
+331:   function managementChanged() {
+332:     stopDrag();
+333:   }
+334: 
+335:   window.addEventListener('resize', resize);
+336:   window.addEventListener('blur', stopDrag);
+337:   window.addEventListener('pointerup', pointerEnd);
+338:   window.addEventListener('pointercancel', pointerEnd);
+339:   window.addEventListener(
+340:     'andromeda:management-changed',
+341:     managementChanged
+342:   );
+343: 
+344:   canvas.addEventListener('wheel', wheel, { passive: false });
+345:   canvas.addEventListener('pointerdown', pointerDown);
+346:   canvas.addEventListener('pointermove', pointerMove);
+347:   canvas.addEventListener('lostpointercapture', stopDrag);
+348:   canvas.addEventListener('contextmenu', contextMenu);
+349: 
+350:   resize();
+351: 
+352:   const coreLight = new THREE.PointLight(
+353:     0xffd5a0,
+354:     GALAXY_RADIUS * .45 * controls.coreLight,
+355:     0,
+356:     1
+357:   );
+358:   coreLight.position.set(0, 0, 0);
+359:   coreLight.castShadow = false;
+360:   scene.add(coreLight);
+361: 
+362:   const ambient = new THREE.AmbientLight(
+363:     0xc4b8cc,
+364:     controls.ambientFill
+365:   );
+366:   scene.add(ambient);
+367: 
+368:   const galaxy = createGalaxy(scene, GALAXY_RADIUS);
+369:   const sphere = new THREE.SphereGeometry(1, 40, 24);
+370:   const shipRoot = new THREE.Group();
+371:   const modelSlot = new THREE.Group();
+372:   const placeholder = new THREE.Group();
+373: 
+374:   shipRoot.add(modelSlot, placeholder);
+375:   shipRoot.scale.setScalar(controls.shipScale);
+376:   scene.add(shipRoot);
+377: 
+378:   function prepare(root) {
+379:     root.traverse(object => {
+380:       if (!object.isMesh) return;
+
+##### src\scene.js  (lines 925-1064 of 1064)
+925:     radar.arc(
+926:       cx + ship.x * scale,
+927:       cy + ship.y * scale,
+928:       3, 0, TAU
+929:     );
+930:     radar.fill();
+931:   }
+932: 
+933:   function frame(time, dt) {
+934:     if (disposed) return;
+935: 
+936:     const now = performance.now();
+937:     const presentationDt = Math.min(
+938:       .05,
+939:       Math.max(0, (now - lastPresentationTime) / 1000)
+940:     );
+941:     lastPresentationTime = now;
+942: 
+943:     target.set(ship.x, 0, ship.y);
+944:     shipRoot.position.copy(target);
+945:     shipRoot.scale.setScalar(controls.shipScale);
+946: 
+947:     const heading = -Math.atan2(
+948:       Math.sin(ship.angle) / TILT_Y,
+949:       Math.cos(ship.angle)
+950:     );
+951:     shipRoot.rotation.set(0, heading, ship.bank * .5);
+952: 
+953:     if (measuredScale !== controls.shipScale) {
+954:       measureShip(false);
+955:     }
+956: 
+957:     placeCamera(presentationDt);
+958: 
+959:     engine.emissiveIntensity =
+960:       keys.ShiftLeft || keys.ShiftRight ? 5 : 2;
+961: 
+962:     coreLight.intensity =
+963:       GALAXY_RADIUS * .45 * controls.coreLight;
+964:     ambient.intensity = controls.ambientFill;
+965: 
+966:     galaxy.update(time, camera, ship);
+967: 
+968:     galaxy.destinations.forEach((d, index) => {
+969:       const phase = time * controls.destinationTwinkleSpeed + d.phase;
+970:       const modulation = 1 - controls.destinationTwinkle * .5
+971:         + controls.destinationTwinkle * .5 * Math.sin(phase);
+972: 
+973:       d.star.material.opacity = 1;
+974:       d.star.material.color.copy(destinationColors[index])
+975:         .multiplyScalar(
+976:           controls.destinationBrightness * modulation
+977:         );
+978: 
+979:       d.star.scale.multiplyScalar(controls.destinationSize);
+980:     });
+981: 
+982:     pulse.visible = ship.scanTimer > 0;
+983: 
+984:     if (pulse.visible) {
+985:       pulse.position.x = ship.x;
+986:       pulse.position.z = ship.y;
+987: 
+988:       pulse.scale.setScalar(
+989:         Math.max(1, (2.2 - ship.scanTimer) * 1100)
+990:       );
+991: 
+992:       pulse.material.opacity = THREE.MathUtils.clamp(
+993:         ship.scanTimer / 2.2, 0, 1
+994:       );
+995:     }
+996: 
+997:     if (mixer) {
+998:       mixer.update(Number.isFinite(dt) ? Math.max(0, dt) : 0);
+999:     }
+1000: 
+1001:     renderer.render(scene, camera);
+1002:     drawRadar();
+1003:   }
+1004: 
+1005:   function dispose() {
+1006:     if (disposed) return;
+1007: 
+1008:     disposed = true;
+1009:     ++loadId;
+1010:     stopDrag();
+1011: 
+1012:     window.removeEventListener('resize', resize);
+1013:     window.removeEventListener('blur', stopDrag);
+1014:     window.removeEventListener('pointerup', pointerEnd);
+1015:     window.removeEventListener('pointercancel', pointerEnd);
+1016:     window.removeEventListener(
+1017:       'andromeda:management-changed',
+1018:       managementChanged
+1019:     );
+1020: 
+1021:     canvas.removeEventListener('wheel', wheel);
+1022:     canvas.removeEventListener('pointerdown', pointerDown);
+1023:     canvas.removeEventListener('pointermove', pointerMove);
+1024:     canvas.removeEventListener('lostpointercapture', stopDrag);
+1025:     canvas.removeEventListener('contextmenu', contextMenu);
+1026: 
+1027:     cameraSettings.removeEventListener('click', cameraSettingsClick);
+1028:     cameraSettings.remove();
+1029: 
+1030:     yawSlider?.removeEventListener('input', updateYaw);
+1031:     picker?.removeEventListener('change', pick);
+1032:     editor.remove();
+1033: 
+1034:     stopMixer();
+1035:     galaxy.dispose();
+1036:     disposeModel(shipRoot);
+1037: 
+1038:     pulse.geometry.dispose();
+1039:     pulse.material.dispose();
+1040:     draco.dispose();
+1041:     renderer.dispose();
+1042:     scene.clear();
+1043:   }
+1044: 
+1045:   return {
+1046:     renderer,
+1047:     frame,
+1048:     loadShip,
+1049:     dispose,
+1050:     camera,
+1051:     destinations: galaxy.destinations,
+1052:     getCameraState() {
+1053:       return {
+1054:         mode: 'orbit',
+1055:         orbitDistance,
+1056:         orbitAzimuth,
+1057:         orbitElevation,
+1058:         minimumDistance: minimumDistance(),
+1059:         maximumDistance: maximumDistance()
+1060:       };
+1061:     },
+1062:     resetCameraView
+1063:   };
+1064: }
