@@ -1,0 +1,481 @@
+The blueprint below is saved in this chat only. I haven't written any file to your project, so say if you want it as a document. All names are placeholders you can rename later. The leader names are the voices you'll hear when you enter a system or get hailed.
+
+Races and archetypes
+Major races (advanced warp, max warp 9.95):
+
+Race	Archetype	Leader
+Vorrak Dominion	Hostile aggressor	Warlord Kragoth
+Silth Enclave	Xenophobe	The Warden Sethis
+Tessarii Exchange	Open to trade and negotiation	Broker Ilya-Tess
+Elythri Accord	Peaceful diplomat	Envoy Aelwen
+Halcyon Combine	Peaceful conquerors who lull others with corrupt economic trade	Chancellor Marivel
+Minor races (primitive warp, max about warp 2.5). You described four archetypes and one open slot, so the first two rows below are my interpretation for you to confirm:
+
+Race	Archetype	Leader
+Brindle Traders	Love trade and move goods	Captain Pell
+Ondrin Collective	Energy producers	Foreman Ondra
+Verdane Growers	Food producers	Matron Verda
+Grasp Syndicate	Greedy, expensive, top-quality repair and cargo gear	Magnate Voss
+Scrap Clans	Junkyard scrappers with cheap, low-quality, short-lived goods	Boss Rattle
+Galaxy and living economy
+Layout: 25 systems hold 10 inhabited by races and 15 that are empty but may have resources and planets. Planets and orbiting already exist, and scanning and away missions with your shuttle come later.
+
+Background economy: races ship goods between systems. Minor races mostly run cargo and transport ships, and goods include dilithium, deuterium, antimatter, food and repair material. You'll write about 100 Andromeda-unique tradable goods next.
+
+Relations: races trade, barter, form friendships and can go to war.
+
+Rare events: a 1% chance that a coalition of friends fights one aggressor, and a 5% chance that the hostile race picks on smaller races. We need to decide the time unit, such as per game day or per month.
+
+Persistence: the existing game store holds domains, commands, events and save/restore, so the economy and diplomacy should be new domains there. That lets them save, load and log events like your ship systems.
+
+Voices for each leader
+All three options run in the browser, and none needs a server.
+
+Web Speech API: it's free, needs no API key or package, and pitch runs 0 to 2 and rate 0.1 to 10. The weakness is that voices come from each device and differ between machines. Don't rely on it alone.
+
+Piper TTS (WebAssembly): it runs neural voices offline in the browser. A voice downloads once, at about 35 MB, then is cached for offline use. One speech worker holds one voice, so you switch voices by starting another worker.
+
+Kokoro (kokoro-js): an 82M-parameter open-weight model that runs in the browser over WebAssembly or WebGPU. A browser demo offers 28 English voices plus blends.
+
+My recommendation is Kokoro or Piper for the ten leader voices, with pitch and speed tweaks to make them sound alien, and Web Speech as a fallback. Check each voice's license before you ship. GitHub Pages hosts static files only, so voice models would load at runtime from a CDN or similar, not from your repo.
+
+Suggested MVP order
+Race and system data: assign the 10 races to systems and keep the 15 empty ones.
+
+Goods list of about 100 items, with prices and quality.
+
+Economy tick with a few ship types and trade routes.
+
+Hailing and a dialogue screen with the leader voice.
+
+Diplomacy and the rare war events.
+
+
+Here is the ship-systems section of the blueprint, with the new details folded in. I've kept your numbers as given and marked the spots where I had to guess.
+
+Range and survival
+The galaxy has four quadrants: Alpha at bottom left, Beta at bottom right, Delta at top right and Gamma at top left, laid out like the Milky Way in Star Trek. You start in Alpha, and the rule is that no single trip crosses a quadrant, let alone the galaxy. Every journey is limited by four stocks, and when any one hits zero you're stranded:
+
+Food feeds the crew.
+
+Deuterium fuels the fusion reactors.
+
+Antimatter fuels the warp core.
+
+Dilithium regulates the warp core. The current code has no dilithium field at all, so it needs adding.
+
+I suggest working backwards from range:
+
+Set a maximum unrefueled range that covers part of a quadrant, not all of it.
+
+Spread the 15 empty resource systems so each quadrant has refuel stops, with gaps big enough that you must chain several hops.
+
+Tune food use, fuel burn and warp speed to hit that range.
+
+Your ship also uses repair materials, meaning different metals found in Star Trek and in Andromeda.
+
+Ship systems and upkeep
+The ship treats upkeep like a living machine: systems wear with use and need maintenance, repair and spare parts. The listed systems are:
+
+warp core
+
+impulse engines
+
+matter-antimatter and fusion reactors
+
+EPS power network
+
+shields
+
+phasers
+
+photon torpedoes
+
+replicators
+
+transporters
+
+the quantum trajectory drive (offline and locked out by the captain's command code until the player finds technology to make it safe, which you've pegged at roughly 25 hours of play)
+
+Much of this already exists in ship.js. It handles system modes, power requests, shields, phasers, torpedoes, damage incidents, repairs with materials and an automatic damage-control function. The Engineering panel also exists. The new work is mostly wear over time and a maintenance schedule, plus connecting propulsion to fuel and power, which the code flags as not yet integrated.
+
+Weapons as you described them:
+
+50 photon torpedoes
+
+2 forward launchers and 1 aft launcher
+
+15 phaser strips
+
+Stations and crew
+Con/Helm is Defiant-style multipurpose, covering navigation and incoming hails.
+
+Science handles sensor scans, planetary surveys, long-range sensors and detecting Andromeda artifact or civilization signals.
+
+Tactical runs live space combat with scripted enemy ships. Combat stays secondary to exploration.
+
+Engineering monitors power use and the warp core, and controls systems.
+
+You are the captain, with 25 crew and four bridge officers: science, engineering, tactical and helm. Each has a portrait, specialties and abilities, in a duty-officer style roster that you can reassign to non-bridge duties. The current code starts with 50 crew, so that needs changing to 25. Officers have skills such as repairs, finding cheap food, scavenging or technology. You can also recruit alien officers.
+
+You also have a shuttle for away missions that can explore the system while you orbit a planet. Away teams can beam down or fly down in the shuttle.
+
+Random events
+Event	Chance
+Andromeda artifact found on entering a system	5%
+Recruiting an alien bridge officer	5%
+Losing a crew member (bridge officers included) on an away mission, survey or combat damage	1%
+Science station contacting an unknown race	0.5%
+You also described scripted trade missions, where a race asks you to fetch an item from a nearby system and trade it back for something else.
+
+
+
+Premise and story
+The ship is a small prototype built to test the quantum trajectory drive, with five decks and a length of about 100 m (down from 200 m). The crew totals 25: the captain, 4 bridge officers (science, engineering, tactical and ops/con) and 20 regular crew. On the drive's first test, it had a range of up to 100 light-years before it needed to cool down. A quantum accident threw the ship from the Milky Way to the edge of Andromeda, with light damage.
+
+The captain ordered the drive offline and locked it behind command codes. Ancient Andromeda technology will let the crew repair it, but they can never recreate the accident, so they can't go home. Quantum messages to the Federation are one-way and will never get a reply. The story is about stranded explorers who build friends and allies.
+
+Goals, failure and time
+Goals: missions driven by the ship and crew, such as finding a resource, restocking food, getting cargo or finding repair materials. There are no fixed objectives except missions from alien races.
+
+Failure: nothing ends the game except combat death, at about 1%, which reloads an earlier autosave. That means the autosave system needs to exist and be reliable.
+
+Time: no speeding up while traveling. Resources drain slowly and constantly.
+
+Propulsion: an emergency, runabout-class warp drive tops out at about warp 7. I haven't verified the current code value. That would put the ship faster than the minor races and slower than the majors.
+
+Economy, reputation and diplomacy
+Currency and market: the crew uses local currency in a galaxy-wide market that behaves like a stock market. A Trade tab lets you monitor trades between alien races. Food, supplies, maintenance and cargo are the most abundant goods.
+
+Cargo: limited, enough for about 30 days of food, plus fuel.
+
+Reputation: each race has a standing with you that decides who hails you and who gives discounts. Reputation feeds diplomacy and economy together, and races form alliances among themselves.
+
+Dialogue: multiple choice only, voiced by open-source browser text-to-speech with a distinct voice for each race.
+
+Recruiting: reaching a friendship threshold with a race lets you recruit one of its members as crew.
+
+Piracy and smuggling: aliens only, never your crew. Pirate encounters can resolve through combat or diplomacy.
+
+Hazards and events
+Hazards: the central black hole is hidden behind the core glow, and you can fly around the core but not near the center. Add subspace anomalies, a secret Alpha-to-Delta wormhole and radiation clouds. Nebulae and asteroid fields stay visual only.
+
+Random events: distress calls, derelict ships and planetary plagues occur inside systems. Artifacts follow the earlier 5% rule.
+
+Med bay: a small room that holds three patients, staffed by medical crew who aren't bridge officers.
+
+Upgrades: five levels per system category. Andromeda artifacts boost weapons, shields, impulse, warp and eventually the trajectory drive, and maybe power.
+
+
+Random events
+Trigger: each time you enter a system, there is a 5% chance of a random event. The event types are a distress call, a derelict ship or a planetary plague.
+
+Cooldown: a 30-minute cooldown applies after an event fires. Entering another system in that window can't trigger one.
+
+Artifacts: the 5% Andromeda artifact rule stays a separate roll on system entry, as you described earlier.
+
+I'll treat the 30 minutes as real play time, since you ruled out speeding up time. Tell me if you meant something else.
+
+Alien officer recruitment
+Requirement: you need a reputation level with that race. You said it's reputation, not friendship.
+
+Offer: once you hit the threshold, the option to recruit is guaranteed. There is no random roll.
+
+Why: a 5% chance would be too harsh, since you could lose all your bridge officers before one was recruited. The threshold gives you a reliable way to replace them.
+
+
+Reputation now has 5 levels in each direction, with 0 at the start. The score still runs from −100 to +100 underneath, so your D20 gains and losses can move it in small amounts.
+
+Bands
+Level 0 covers −10 to +10.
+
+Levels ±1 through ±4 each cover 20 points: 11 to 30, 31 to 50, 51 to 70 and 71 to 90.
+
+Level ±5 covers 91 to 100, which is the narrowest band at 10 points.
+
+In code that's level = sign × min(5, ceil((|rep| − 10) / 20)) for any score beyond ±10. If you'd rather have five equal bands, tell me. The catch is that level 0 would shrink to the single point at exactly 0.
+
+Friendly side
+Level	Name	Effect
+0	Unknown	Standard dealings
++1	Acquaintance	Hails answered, basic trade, first missions
++2	Friendly	Better prices, more goods stocked, shares sensor information
++3	Trusted	Rare goods, bigger missions
++4	Confidant	Crew recruitment option, alliance help, technology and artifact trade
++5	Allied	Military support, best prices
+Hostile side
+Level	Name	Effect
+Level	Name	Effect
+−1	Wary	Cold hails, worse prices
+−2	Unfriendly	Limited goods, refuses missions
+−3	Hostile	Refuses trade and hails
+−4	Aggressive	Warning shots and threats
+−5	Enemy	Attacks on sight
+Prices shift 3% per level, so ±15% at the extremes. The recruitment level and the 3% figure are placeholders.
+
+
+# ANDROMEDA PROJECT: MASTER BLUEPRINT (UPDATE)
+
+## 1. Galaxy map and orientation
+- The galaxy map is a top-down symbolic view of the whole galaxy.
+- The galaxy is fixed in a north-south orientation. It does NOT rotate with the camera.
+- The camera is attached to the ship and orbits the ship. Zooming out shows the whole galaxy with the 25 twinkling destinations.
+- Draw a cross over the galaxy marking the four quadrants, like the Federation galaxy map.
+  - Alpha: bottom left
+  - Beta: bottom right
+  - Gamma: top left
+  - Delta: top right
+- Sector blocks are drawn inside the quadrants.
+- Races are distributed randomly across the 25 destinations (10 race systems, 15 empty resource systems). Idea: use a fixed seed so the layout stays the same between saves.
+- The Alpha-to-Delta wormhole entrance is somewhere in the bottom area of the galaxy. Exact locations TBD.
+- The central black hole is hidden behind the core glow. The player can fly around the core but not near the center.
+- Nebulae and asteroid fields are visual only.
+
+## 2. Ship and crew
+- Ship: USS Causality. Prototype ship, five decks, about 100 m long.
+- Shuttle: Causality 01.
+- Crew: 25 total = captain + 4 bridge officers (science, engineering, tactical, ops/con) + 20 regular crew.
+- Medical: a med bay holding 3 patients, staffed by medical crew who are not bridge officers.
+- Weapons: 50 photon torpedoes, 2 forward launchers + 1 aft launcher. Phaser strip count and torpedo type name still TBD.
+- Propulsion:
+  - Emergency backup warp drive, runabout-class, max warp 7.
+  - Emergency boost: warp 9.995 for about 15 seconds, then a 5-minute cooldown.
+  - Quantum trajectory drive: offline and locked out by the captain's command codes. Range up to 100 ly before cooling down. Unlocked later (about 25 hours of play) with Andromeda technology.
+  - The ship can never return home.
+- Stations: Con/Ops (one combined station), Science, Tactical, Engineering. Station UI and abilities to be designed later.
+- Resources: deuterium, antimatter, dilithium, food, repair materials, various metals. Cargo is limited, about a 30-day food supply plus fuel.
+- No time acceleration while traveling. Resource use is constant and slow.
+- Upgrades: five levels per system category, varying by system and not uniform. Exploration-focused, not combat-focused. Categories: shields, energy efficiency, warp core efficiency, impulse efficiency, fuel consumption efficiency, food consumption efficiency, phasers, torpedoes, and possibly crew roster efficiency. Artifacts boost weapons, shields, impulse, warp, the trajectory drive and power.
+
+## 3. Story
+A prototype ship tests the quantum trajectory drive. A quantum accident throws it from the Milky Way to the edge of Andromeda. The captain locks the drive. Ancient Andromeda technology can repair it but can never recreate the accident. The crew is stranded for good, sending one-way messages to the Federation that will never be answered.
+
+## 4. Races
+Major (advanced warp, max 9.95):
+- Vorrak Dominion: hostile aggressor. Leader: Warlord Kragoth.
+- Silth Enclave: xenophobe. Leader: The Warden Sethis.
+- Tessarii Exchange: open to trade. Leader: Broker Ilya-Tess.
+- Elythri Accord: peaceful diplomat. Leader: Envoy Aelwen.
+- Halcyon Combine: peaceful conquerors using corrupt economics. Leader: Chancellor Marivel.
+
+Minor (primitive warp, max about 2.5):
+- Brindle Traders: love trade. Leader: Captain Pell.
+- Ondrin Collective: energy producers. Leader: Foreman Ondra.
+- Verdane Growers: food producers. Leader: Matron Verda.
+- Grasp Syndicate: greedy, expensive, top-quality gear. Leader: Magnate Voss.
+- Scrap Clans: junkyard scrappers, cheap, low-quality. Leader: Boss Rattle.
+(Working assumption: the fifth minor race is the energy/food split above. Confirm.)
+
+Each race has its own single unique ship type. For now all trade happens in the background, but ship data should exist in the code.
+
+## 5. Galaxy-wide living simulation
+- One galaxy state, one shared clock, saved in the save file. It holds races, systems, goods, relations, reputation, hazards and events.
+- Economy: a galaxy-wide price index per good. Local price = index x modifiers (stock, distance, owner archetype, player reputation). A Trade tab shows the global market and race-to-race trades.
+- About 100 Andromeda-unique goods (see to-do).
+- Races run a tick: production, prices, ship shipments, diplomacy, events.
+- War depends on reputation. There is NO fixed 1% war chance and NO 5% hostile aggression chance (both removed).
+- Each race holds a private reputation score for every other race. Only the player's own ratings are public.
+- Piracy and smuggling are done only by aliens, and can lead to combat or diplomacy situations.
+
+## 6. Player reputation
+- Per race. Start at 0 with everyone. Underlying score -100 to +100.
+- Levels -5 to +5. Level 0 covers -10 to +10, then 20-point bands (11-30, 31-50, 51-70, 71-90), and +/-5 covers 91-100.
+- Positive: +1 Acquaintance (hails answered, basic trade, first missions), +2 Friendly (better prices, more goods, shared sensor info), +3 Trusted (rare goods, bigger missions), +4 Confidant (alliance help, tech/artifact trade, officer offers), +5 Allied (military support, best prices).
+- Negative: -1 Wary (cold, worse prices), -2 Unfriendly (limited goods, no missions), -3 Hostile (no trade or hails), -4 Aggressive (warning shots), -5 Enemy (attacks on sight).
+- Price modifier: 3% per level (placeholder), up to 15%.
+- Dialogue: multiple choice only, resolved by D20 rolls plus modifiers. Gains shrink as the score rises and losses are bigger than gains.
+- Recruiting alien officers: good reputation can trigger a dialogue where the race offers a bridge officer. Hostile races never will. (Trigger chance TBD; earlier note said it was guaranteed at the threshold.)
+- Reputation spillover to allies and enemies of a race: still undecided.
+
+## 7. Random events and hazards
+- On entering a system: 5% chance of a random event (distress call, derelict ship or planetary plague), with a 30-minute real-time cooldown after one fires.
+- Separate 5% artifact roll on system entry. 0.5% science-station chance of contacting an unknown race.
+- Crew loss: 1% per away mission, survey or combat damage event.
+- Combat death: about 1% chance, then reload the last autosave.
+- Hazards: subspace anomalies, the wormhole, radiation clouds.
+
+## 8. Goals and failure
+- No fixed objectives. Missions come from the ship and crew (resource drives: food, cargo, repair materials) and from alien races (fetch-and-trade).
+- No game-over state except combat death, which reloads an autosave.
+
+## 9. Code changes needed
+- Crew from 50 to 25.
+- Add dilithium.
+- Ship about 100 m long (check model scale).
+- Autosave for the combat-death reload.
+- Make the galaxy map fixed north-south with the camera orbiting the ship, and draw the quadrant cross.
+
+## 10. To-do list
+- 100 tradable goods: names, base values, quantities, which races make or want each.
+- Mission generation and tracking (resource drives and alien trade).
+- Diplomacy scripts: about 100 scenarios per race, plus first, second and third contact scripts.
+- Station abilities and UI for Con/Ops, Science, Tactical, Engineering. Escape menu will change after these stations exist.
+- Upgrade details for each level.
+- Crew roster design: info cards, portraits, skills, duty-officer-style assignments.
+- Audio and effects, tutorial, accessibility, controls.
+- Trade tab, reputation screen, roster UI.
+- Range tuning for fuel, food and warp so one tank never crosses a quadrant.
+- Galaxy state data schema.
+- Open: torpedo type name, phaser strip and launcher counts, fifth minor race confirmation.
+- Dropped for now: licensing, performance, and an MVP slice (the game is already playable).
+Two things to double-check:
+
+Boost speed: your emergency boost reaches warp 9.995, which beats the major races' 9.95 cap. If that's intentional, fine. If not, lower one of the numbers.
+
+Alien officers: you said good reputation brings a chance that dialogue offers one. Earlier you wanted a guaranteed option at the threshold. I wrote it as an offer through dialogue, so tell me which you want.
+
+
+### Ship wear (CORRECTION)
+- Ship systems have a small amount of wear over time.
+- Systems also take damage from hazards (radiation, subspace shock waves) and from weapons fire in combat.
+- Repairs cost repair materials.
+
+### Galaxy scale
+- Galaxy rescaled to 220,000 light-years (to confirm: is this the diameter or the radius?).
+- Needs a units-per-light-year conversion in the code so that sensor ranges (signals 25 ly, hails 5 ly) and the trajectory drive range (100 ly) can be tuned.
+If 220,000 ly is the diameter, the radius is 110,000 ly. With your 950,000-unit radius, that works out to about 8.6 game units per light year. This is my arithmetic, not a number from your code. A 5 ly hail range would then be only about 43 units, and a 25 ly signal range about 216 units. Check those against how close you can currently get to a destination.
+
+
+## 12. UPDATE: Station UI
+
+### Escape key and station bar
+- Pressing ESC opens a small bar at the bottom of the screen. It does not pause the game.
+- The bar has five buttons in a centered row, left to right:
+  ENGINEERING | TACTICAL | CAPTAIN | CONN / HELM | SCIENCE
+- Each button opens that station's panel.
+- The old Escape management menu becomes a hidden interface behind this bar.
+
+### ENGINEERING panel
+- All of the ship's management systems.
+
+### TACTICAL panel
+- All combat and weapons controls.
+- Raising shields, firing phasers and torpedoes, targeting enemy ships.
+
+### CAPTAIN panel (management console)
+- Bridge officer and crew roster, and duty assignments.
+- Game settings.
+- Cargo.
+- Reputation.
+- Ship's log.
+- Load, save and other game management.
+
+### CONN / HELM panel
+- Receive and open hails from ships, planets and stations.
+- Preview of the full galaxy map with discovered destinations and travel history.
+- Set course and speed, and engage warp to travel to a destination.
+
+### SCIENCE panel
+- Sensor information on objects, ships, planets, moons, suns, systems, and every resource and material in the game.
+- Every game object has a Sensor tag that tells the sensors what it is (alien, plant, animal, mineral, material, resource, ship, planet, moon, star, system, station) and what its properties are.
+
+### Trading (CORRECTION to earlier hail flow)
+- Trading does NOT open from a hail.
+- Trade is a dialog option offered during conversation with an alien, whether they hail you, you hail them, or you have dialog history with them.
+- The option appears only if your reputation with that race is high enough (see reputation levels, basic trade starts at +1; hostile races refuse trade).
+- When unlocked, trading happens in the Cargo panel inside the CAPTAIN panel.
+- Hails and conversations still happen in CONN / HELM.
+
+### Sensor tags and game items database
+- One shared Sensor tag format for every game object.
+- One master JSON file holds all game items: about 1,000 animals, 1,000 materials, resources, aliens, planets, moons and so on.
+- Each entry has a simple sensor tag. The Science panel reads it and displays the info.
+
+
+markdown
+### Trading (CORRECTION to earlier hail flow)
+- Trading does NOT open from a hail.
+- Trade is a dialog option offered during conversation with an alien, whether they hail you, you hail them, or you have dialog history with them.
+- The option appears only if your reputation with that race is high enough (see reputation levels, basic trade starts at +1; hostile races refuse trade).
+- When unlocked, trading happens in the Cargo panel inside the CAPTAIN panel.
+- Hails and conversations still happen in CONN / HELM.
+
+### Sensor tags and game items database
+- One shared Sensor tag format for every game object.
+- One master JSON file holds all game items: about 1,000 animals, 1,000 materials, resources, aliens, planets, moons and so on.
+- Each entry has a simple sensor tag. The Science panel reads it and displays the info.
+Suggested tag format
+Every entry would share the same fields so the Science panel needs no special cases:
+
+json
+{
+  "id": "mat-0042",
+  "category": "mineral",
+  "name": "Valdrite",
+  "summary": "Dense blue-grey ore found in cold asteroid belts.",
+  "properties": {
+    "rarity": "uncommon",
+    "baseValue": 120,
+    "hazard": "low radiation",
+    "usedFor": ["hull repair", "trade"]
+  },
+  "scanDetail": 2,
+  "tags": ["andromeda", "ore"]
+}
+Categories: alien, plant, animal, mineral, material, resource, ship, planet, moon, star, system, station.
+
+properties: free-form per category, so animals can list diet and habitat while minerals list value and hazard. The panel just prints whatever keys exist.
+
+scanDetail: the sensor level needed to see more detail, so better scans reveal more fields. That gives you the "cool readout" effect, with details filling in as the scan proceeds.
+
+Links: usedFor and similar fields can point at other item IDs, which ties scans to the economy's goods list.
+
+One file is fine to start with. If it gets unwieldy, a small build script can later split it by category without changing the format.
+
+I need to know which reputation level unlocks the trade option. I proposed +1 as a placeholder. Should it differ by race, with the open-to-trade Tessarii allowing it from 0 and the xenophobic Silth requiring much more?
+
+{
+"id": "mat-0042",
+"category": "mineral",
+"name": "Valdrite",
+"summary": "Dense blue-grey ore found in cold asteroid belts.",
+"properties": {
+"rarity": "uncommon",
+"baseValue": 120,
+"hazard": "low radiation",
+"usedFor": ["hull repair", "trade"]
+},
+"scanDetail": 2,
+"tags": ["andromeda", "ore"]
+}   This needs to be simpler of a format , because we need to generate 1,000 of these tags, so  SENSOR ID, RARITY, NAME, SUMMERY, HAZARD, VALUE, if the item can be collected from orbit you can beam it into your Cargo bay OR if you have to send and away team down to collect it manually that takes time.  The more rare the quality or higher Rarity you have to use an away team to collect or recover the item.  the lower the rarity you can just beam up the item to your cargo bay in bulk.
+
+Here is the simpler format. It has only the fields you listed, and the collection method comes from the rarity, so it doesn't need its own field.
+
+json
+{ "id": "MIN-0042", "name": "Valdrite", "rarity": 2, "summary": "Dense blue-grey ore found in cold asteroid belts.", "hazard": "low radiation", "value": 120 }
+The master file is then a plain list of these, one per line, which makes 1,000 entries easy to generate in batches:
+
+json
+[
+  { "id": "MIN-0042", "name": "Valdrite", "rarity": 2, "summary": "Dense blue-grey ore found in cold asteroid belts.", "hazard": "low radiation", "value": 120 },
+  { "id": "ANI-0007", "name": "Glimmer Moth", "rarity": 1, "summary": "Harmless glowing insect swarm.", "hazard": "none", "value": 8 }
+]
+ID prefixes
+The sensor ID's prefix says what the item is, so there's no separate category field:
+
+MIN for minerals
+
+MAT for materials
+
+RES for resources
+
+ANI for animals
+
+PLA for plants
+
+ALN for aliens
+
+PLT for planets
+
+MON for moons
+
+Rarity and collection
+Rarity	Name	How you collect it
+1	Common	Beam up from orbit, in bulk
+2	Uncommon	Beam up from orbit, in bulk
+3	Rare	Away team, takes time
+4	Very rare	Away team, takes longer
+5	Legendary	Away team, takes the longest
+The code reads the rarity number to decide the method, so nothing else is stored per item. The hazard field can feed into the risk of away missions, which ties into your 1% crew-loss rule. Higher value and rarity items would naturally also carry more hazard.
+
+

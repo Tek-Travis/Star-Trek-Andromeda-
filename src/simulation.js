@@ -1,5 +1,6 @@
 import { ship, keys, TILT_Y, GALAXY_RADIUS, GALAXY_SCALE } from './state.js';
 import { getAutopilotInput, updateDiscovery } from './navigation.js';
+import { CONSOLE_SFX, unlockConsoleAudio } from './consoles/lcarsHost.js';
 
 /**
  * Flight simulation - Cargo migration version + solar-system environment.
@@ -69,6 +70,7 @@ const MAX_SPEED_SCALE = 1e3;
 
 let systemSpeedScale = 1;
 let systemSpeedScaleReady = false;
+let wasGalaxyBoosting = false;
 
 export function getSystemSpeedScale() {
   return systemSpeedScale;
@@ -94,6 +96,8 @@ export function showToast(message) {
 }
 export function triggerScan() {
   ship.scanTimer = 2.2;
+  unlockConsoleAudio();
+  CONSOLE_SFX.scanStart();
   // A visual pulse does not grant discovery, cargo, or target information.
   showToast('Subspace scan pulse emitted.');
 }
@@ -184,6 +188,13 @@ export function update(dt, options = {}) {
   const boosting = Boolean(!automaticFlight
     && (keys.ShiftLeft || keys.ShiftRight)
     && (ax !== 0 || ay !== 0));
+
+  const galaxyBoosting = boosting && !inSystem;
+  if (galaxyBoosting && !wasGalaxyBoosting) {
+    unlockConsoleAudio();
+    CONSOLE_SFX.warp();
+  }
+  wasGalaxyBoosting = galaxyBoosting;
 
   let thrust;
   if (inSystem) {
