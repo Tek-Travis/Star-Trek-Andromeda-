@@ -1,14 +1,53 @@
 import { ship, keys } from './state.js';
 import {
   getNavigationState, getDiscoveryRecords, exportDiscoveryJSON,
-  navigateTo, cancelNavigation
+  navigateTo, enterSystem, cancelNavigation
 } from './navigation.js';
 import { mountManagementPanel } from './uiRenderer.js';
-import {
-  getEngineeringPanel, getEngineeringEventDescription
-} from './engineering.js';
+import { getEngineeringEventDescription } from './engineering.js';
 import { getCargoPanel, getCargoEventDescription } from './cargo.js';
 import { getGameStore, isGameStoreInitialized } from './gameStore.js';
+import {
+  SHIP_IDENTITY,
+  resupplyCargo,
+  resupplyFuel
+} from './ship.js';
+import {
+  BRIDGE_CANDIDATES,
+  getBridgeSeats,
+  setBridgeSeat,
+  getCrewRoster,
+  getCrewSummary,
+  toggleCrewSickbay,
+  clearCrewAssignment,
+  syncCompletedRepairs
+} from './crew.js';
+import { ANDROMEDA_RACES, getSystemFaction } from './andromedaData.js';
+import {
+  getVoiceSettings,
+  saveVoiceSettings,
+  setFactionVoiceOverride,
+  clearFactionVoiceOverride,
+  resetVoiceSettings,
+  listAvailableVoices,
+  onVoicesChanged,
+  stopSpeaking,
+  speakTextWithSettings
+} from './voiceSettings.js';
+import {
+  getProceduralVisualSettings,
+  saveProceduralVisualSettings,
+  resetProceduralVisualSettings,
+  onProceduralVisualSettingsChanged
+} from './proceduralVisualSettings.js';
+import {
+  getAllRaceStatuses,
+  getTradeCredits,
+  getDiplomacyLog,
+  TRADE_CATALOG,
+  getMarketContext,
+  executeMarketPurchase
+} from './diplomacy.js';
 import {
   getExpeditionSaveLoadStatus,
   saveExpedition,
@@ -17,33 +56,25 @@ import {
   importExpeditionJSON,
   validateExpeditionSave
 } from './saveLoad.js';
+import {
+  createConsoleDock,
+  isConsoleMuted,
+  setConsoleMuted,
+  CONSOLE_SFX,
+  unlockConsoleAudio
+} from './consoles/lcarsHost.js';
+import { createConnOverlays } from './consoles/connOverlays.js';
+import { createEngineeringConsole } from './consoles/engineeringConsole.js';
+import { createTacticalConsole } from './consoles/tacticalConsole.js';
+import { createScienceConsole } from './consoles/scienceConsole.js';
 
 /**
- * Management UI — expedition save/load integration.
- *
- * Coordinated installation:
- *   saveLoad.js, navigation.js, main.js, and this ui.js.
+ * Management UI — expedition save/load & Captain's Command Panel integration.
  *
  * HTML still loads ui.js only. Do not add a main.js script tag.
- * No changes to galaxy.js, galaxy settings, or the generic renderer.
- *
- * UI remains presentation/command routing:
- *   No simulation steps, resource math, or direct inventory changes.
- *   Opening management does not pause or cancel a course.
- *
- * Expedition operations:
- *   Save — replaces the single browser-local expedition slot.
- *   Load — validates and replaces the active expedition after confirmation.
- *   Export — downloads a snapshot of the current expedition.
- *   Import — reads, validates, and loads a selected expedition JSON file.
- *
- * Import does not overwrite the browser save slot.
- * Successful loads remain paused; close management and press P to resume.
- *
- * Legacy session reports are not authoritative and are not saved.
- * They are cleared on store restoration to avoid mixing expeditions.
+ * Opening management does not pause or cancel a course.
  */
-export const MANAGEMENT_UI_VERSION = 4;
+export const MANAGEMENT_UI_VERSION = 5;
 
 const MAX_REPORTS = 150;
 const MAX_VISIBLE_EVENTS = 150;
@@ -167,11 +198,48 @@ export function createUI() {
     #hud.ae-management #boot-error{position:static;inset:auto;display:none;background:transparent;color:#fff;border:1px solid #ffffff99;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
     #hud.ae-management #toast,#hud.ae-management #starbase-panel{display:none!important}
     #hud.ae-management kbd{padding:1px 5px;border:1px solid #ffffff40;border-radius:3px;font:11px monospace;color:#fff}
+    #hud.ae-management select{padding:7px 10px;border:1px solid #ffffff40;border-radius:6px;background:rgba(24,26,28,.92);color:#fff}
+    #hud.ae-management .sm-nf-badge{display:inline-block;padding:2px 6px;margin-left:6px;border:1px solid #ffffff48;border-radius:4px;background:#ffffff14;color:#d0d0d0;font-size:10px;font-weight:600;letter-spacing:.7px;vertical-align:middle;text-transform:uppercase}
+    #hud.ae-management .sm-card{margin:10px 0;padding:12px;border:1px solid #ffffff2b;border-radius:8px;background:#ffffff08}
+    #hud.ae-management .sm-seat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:12px 0}
+    #hud.ae-management .sm-seat{padding:12px;border:1px solid #ffffff30;border-radius:8px;background:#ffffff0b;display:flex;flex-direction:column;gap:8px}
+    #hud.ae-management .sm-seat label{font-size:11px;font-weight:600;letter-spacing:.9px;color:#d0d0d0;text-transform:uppercase}
+    #hud.ae-management .sm-seat select{width:100%}
+    #hud.ae-management .sm-seat-status{font-size:12px;color:#fff}
     #hud.ae-management .gm-panel{color:#fff;font:inherit}
     #hud.ae-management .gm-panel .gm-card{background:#ffffff09;border-color:#fff3}
     #hud.ae-management .gm-panel .gm-value,#hud.ae-management .gm-panel h3,#hud.ae-management .gm-panel .gm-meta,#hud.ae-management .gm-panel .gm-notes{color:#d0d0d0}
     #hud.ae-management #sm-save-message{white-space:pre-wrap;overflow-wrap:anywhere}
     #hud.ae-management #sm-save-message[data-level=error]{border-left:2px solid #fff;padding-left:10px}
+    #hud.ae-management .sm-live-badge{display:inline-block;padding:2px 6px;margin-left:6px;border:1px solid rgba(153,204,255,.55);border-radius:4px;background:rgba(153,204,255,.16);color:#e8f4ff;font-size:10px;font-weight:600;letter-spacing:.7px;vertical-align:middle;text-transform:uppercase}
+    #hud.ae-management .sm-crew-filters{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+    #hud.ae-management .sm-crew-filters button[aria-pressed=true]{background:#ffffff2e;border-color:#fff}
+    #hud.ae-management .sm-list{display:flex;flex-direction:column;gap:6px;margin:10px 0}
+    #hud.ae-management .sm-crew-row,#hud.ae-management .sm-rep-row,#hud.ae-management .sm-trade-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:9px 11px;border:1px solid #ffffff26;border-radius:7px;background:#ffffff08}
+    #hud.ae-management .sm-row-main{min-width:190px;flex:1}
+    #hud.ae-management .sm-row-title{font-weight:600;color:#fff}
+    #hud.ae-management .sm-row-sub{font-size:11px;color:#cfcfcf}
+    #hud.ae-management .sm-row-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+    #hud.ae-management .sm-chip{padding:2px 6px;border:1px solid #ffffff36;border-radius:4px;font-size:10px;color:#e0e0e0;background:#ffffff10;text-transform:uppercase;letter-spacing:.4px}
+    #hud.ae-management .sm-chip.warn{border-color:rgba(255,153,0,.65);color:#ffd48a;background:rgba(255,153,0,.14)}
+    #hud.ae-management .sm-chip.good{border-color:rgba(153,204,255,.65);color:#cfe9ff;background:rgba(153,204,255,.14)}
+    #hud.ae-management .sm-chip.bad{border-color:rgba(255,95,95,.65);color:#ffb3b3;background:rgba(210,10,21,.18)}
+    #hud.ae-management .sm-status-msg{min-height:18px;font-size:12px;color:#99ccff;margin:6px 0}
+    #hud.ae-management .sm-tts-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin:10px 0}
+    #hud.ae-management .sm-tts-ctrl{display:flex;flex-direction:column;gap:5px}
+    #hud.ae-management .sm-tts-ctrl label{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:#d0d0d0}
+    #hud.ae-management .sm-tts-val{font-family:monospace;font-variant-numeric:tabular-nums;color:#fff}
+    #hud.ae-management .sm-tts-faction-card{padding:10px 12px;border:1px solid #ffffff24;border-radius:7px;background:#ffffff06;display:flex;flex-direction:column;gap:8px}
+    #hud.ae-management .sm-tts-faction-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
+    #hud.ae-management .sm-tts-faction-controls{display:grid;grid-template-columns:minmax(150px,1.2fr) repeat(2,minmax(130px,1fr));gap:10px;align-items:end}
+    #hud.ae-management .sm-vis-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:4px 0}
+    #hud.ae-management .sm-vis-row .sm-actions{margin:0}
+    #hud.ae-management .sm-vis-seg{display:inline-flex;flex-wrap:wrap;gap:6px}
+    #hud.ae-management .sm-vis-seg button[aria-pressed=true]{background:#ffffff2e;border-color:#fff;color:#fff}
+    #hud.ae-management button[data-vis-active=true]{border-color:#99ccff;background:rgba(153,204,255,.16);color:#e8f4ff}
+    @media(max-width:650px){
+      #hud.ae-management .sm-tts-faction-controls{grid-template-columns:1fr}
+    }
     @media(max-width:650px){
       #hud.ae-management #ship-management{padding:10px}
       #hud.ae-management .sm-window{height:92vh;height:92dvh}
@@ -186,27 +254,36 @@ export function createUI() {
   document.head.appendChild(style);
 
   const sections = [
-    ['overview', 'Ship overview'],
-    ['engineering', 'Engineering'],
-    ['crew', 'Crew'],
-    ['cargo', 'Cargo & resources'],
-    ['navigation', 'Navigation'],
-    ['operations', 'Operations'],
-    ['tactical', 'Tactical'],
+    ['overview', 'Command overview'],
+    ['crew', 'Crew management'],
+    ['cargo', 'Cargo management'],
+    ['navigation', 'Navigation & stars'],
+    ['diplomacy', 'Diplomacy'],
+    ['reputation', 'Reputation status'],
+    ['trade', 'Trade'],
     ['captains-log', 'Captain’s Log'],
-    ['settings', 'Settings']
+    ['settings', 'Game settings']
   ];
   const aliases = {
     science: 'navigation',
+    operations: 'diplomacy',
+    tactical: 'overview',
     "captain's-log": 'captains-log'
   };
   const normalize = key => aliases[key] || key;
   const unavailable = message =>
-    `<p class="sm-unavailable">Not implemented — ${message}</p>`;
+    `<p class="sm-unavailable"><span class="sm-nf-badge">NON-FUNCTIONAL</span> ${message}</p>`;
   const page = (id, contents) =>
     `<section id="sm-page-${id}" role="tabpanel"
       aria-labelledby="sm-tab-${id}"
       ${id === 'overview' ? '' : 'hidden'}>${contents}</section>`;
+
+  let bridgeSeats = getBridgeSeats();
+  let previewHailActive = false;
+  let currentEnvironment = 'galaxy';
+  let currentSystemID = null;
+  let hailTradeSystemID = null;
+  let crewFilter = 'All';
 
   const root = document.createElement('div');
   root.id = 'hud';
@@ -219,14 +296,14 @@ export function createUI() {
         aria-labelledby="sm-title" aria-describedby="sm-running">
         <header class="sm-header">
           <div>
-            <h1 id="sm-title">SHIP MANAGEMENT</h1>
-            <p id="sm-running">Opening this menu does not pause the simulation or cancel your course.</p>
+            <h1 id="sm-title">CAPTAIN'S COMMAND PANEL</h1>
+            <p id="sm-running">STAR TREK : ANDROMEDA · ${escapeHTML(SHIP_IDENTITY.name)} · ${escapeHTML(String(SHIP_IDENTITY.lengthMeters))} m · ${escapeHTML(String(SHIP_IDENTITY.decks))} decks · ${escapeHTML(String(SHIP_IDENTITY.crewComplement))} crew · Does not pause simulation.</p>
           </div>
-          <button type="button" id="sm-close">Close · Esc</button>
+          <button type="button" id="sm-close">Close · 1 / Esc</button>
         </header>
         <div class="sm-body">
           <nav class="sm-tabs" role="tablist"
-            aria-label="Ship management sections" aria-orientation="vertical">
+            aria-label="Captain command sections" aria-orientation="vertical">
             ${sections.map(([id, label], index) => `
               <button type="button" role="tab" id="sm-tab-${id}"
                 data-section="${id}" aria-controls="sm-page-${id}"
@@ -236,8 +313,8 @@ export function createUI() {
           </nav>
           <div class="sm-pages">
             ${page('overview', `
-              <h2>Ship overview</h2>
-              <p class="sm-muted">Galaxy flight, managed ship systems, and Cargo have separate owners and share the game’s running clock.</p>
+              <h2>Captain’s Command Overview</h2>
+              <p class="sm-muted">${escapeHTML(SHIP_IDENTITY.name)} (${escapeHTML(SHIP_IDENTITY.registry)}) — ${escapeHTML(SHIP_IDENTITY.classification)}. Powered by Emergency Backup Warp Core + Twin Impulse Engines; QTD remains locked under Captain code <code>ALPHA8978</code>.</p>
               <div id="ship-panel">
                 <div class="bar-row">
                   <div class="bar-label"><span>Hull integrity</span><span id="ui-hull-txt">—</span></div>
@@ -251,59 +328,113 @@ export function createUI() {
               <dl class="sm-stats">
                 <dt>Sector</dt><dd id="ui-quad">—</dd>
                 <dt>Personnel / capacity</dt><dd id="ui-crew">—</dd>
+                <dt>Vessel scale & decks</dt><dd>${escapeHTML(String(SHIP_IDENTITY.lengthMeters))} m · ${escapeHTML(String(SHIP_IDENTITY.decks))} decks</dd>
+                <dt>Armament configuration</dt><dd>${escapeHTML(String(SHIP_IDENTITY.phaserArrays))} phasers · ${escapeHTML(String(SHIP_IDENTITY.torpedoLaunchers))} torpedo launchers</dd>
+                <dt>Bridge stations assigned</dt><dd id="sm-bridge-summary">—</dd>
                 <dt>Current course</dt><dd data-live="course">—</dd>
-                <dt>Discoveries</dt><dd data-live="discovery-count">—</dd>
+                <dt>Discovered systems</dt><dd data-live="discovery-count">—</dd>
               </dl>
+              <h3>Bottom bridge stations</h3>
+              <div class="sm-actions">
+                <button type="button" data-open-console="tactical">Tactical Console [3]</button>
+                <button type="button" data-open-console="science">Science Console [4]</button>
+              </div>
               <div class="sm-actions">
                 <button type="button" data-cancel-course>Cancel course</button>
+                <button type="button" data-show-section="crew">Assign Bridge Officers</button>
                 <button type="button" data-show-section="cargo">View Cargo</button>
               </div>
-              <p class="sm-muted">Food is a Cargo supply, not a flight-fuel meter. Food depletion has no automatic flight-lock consequence.</p>
               <h3>Session reports</h3>
               <p id="sm-report-summary">No session reports yet.</p>
               <button type="button" data-show-section="captains-log">View reports and event history</button>
             `)}
-            ${page('engineering', `
-              <p id="sm-engineering-connection" class="sm-unavailable" role="status">Managed ship systems are waiting for startup.</p>
-              <div id="sm-engineering-renderer" hidden></div>
-              <details><summary>Repair assignments and propulsion integration</summary>
-                <div>${unavailable('Crew-assignment controls and managed propulsion resource use remain unfinished. This panel does not invent crew assignments or enable the captain-disabled drive.')}</div>
-              </details>
-            `)}
             ${page('crew', `
-              <h2>Crew</h2>
-              <dl class="sm-stats"><dt>Personnel / capacity</dt><dd data-live="crew">—</dd></dl>
-              ${unavailable('Individual roster, assignments, ranks, injuries, fatigue, morale, recruitment, and promotions are not connected.')}
+              <h2>Crew Management & Bridge Officer Seats</h2>
+              <dl class="sm-stats">
+                <dt>Personnel / capacity</dt><dd data-live="crew">—</dd>
+                <dt>Active bridge seats</dt><dd id="sm-seat-count">—</dd>
+                <dt>Duty status</dt><dd id="sm-crew-summary-line">—</dd>
+              </dl>
+              <h3>Bridge Officer Assignments (3 Seats)</h3>
+              <p class="sm-muted">Assign senior bridge officers to the Engineering, Tactical, and Science seats. Assignments persist locally and prepare the future 3D Bridge NPC stations.</p>
+              <div class="sm-seat-grid" id="sm-bridge-seats">
+                ${['engineering', 'tactical', 'science'].map(seat => `
+                  <div class="sm-seat" data-seat-card="${seat}">
+                    <label for="sm-seat-${seat}">${seat.toUpperCase()} OFFICER SEAT</label>
+                    <select id="sm-seat-${seat}" data-bridge-seat="${seat}">
+                      <option value="">Unassigned</option>
+                      ${BRIDGE_CANDIDATES.map(c => `<option value="${escapeHTML(c.id)}">${escapeHTML(c.name)} (${escapeHTML(c.specialty)})</option>`).join('')}
+                    </select>
+                    <div class="sm-seat-status" id="sm-seat-status-${seat}">—</div>
+                  </div>
+                `).join('')}
+              </div>
+              <h3>50-Crew Duty Roster & Sickbay (3 Beds)</h3>
+              <p class="sm-muted">Admit or clear injured crew from Sickbay (up to 3 beds) and manage department duty rosters. System repairs are dispatched directly from the Engineering Station [2].</p>
+              <div class="sm-crew-filters" id="sm-crew-filters">
+                ${['All', 'Engineering', 'Tactical', 'Science', 'Operations', 'Medical', 'Command'].map(dept => `
+                  <button type="button" data-crew-dept="${dept}" aria-pressed="${dept === 'All'}">${dept}</button>
+                `).join('')}
+              </div>
+              <p id="sm-crew-message" class="sm-status-msg" role="status"></p>
+              <div id="sm-crew-roster" class="sm-list"></div>
             `)}
             ${page('cargo', `
               <p id="sm-cargo-connection" class="sm-unavailable" role="status">Cargo is waiting for startup.</p>
               <div id="sm-cargo-renderer" hidden></div>
             `)}
             ${page('navigation', `
-              <h2>Navigation & discoveries</h2>
+              <h2>Navigation & Discovered Systems</h2>
               <dl class="sm-stats">
                 <dt>Current course</dt><dd data-live="course">—</dd>
                 <dt>Discovered systems</dt><dd data-live="discovery-count">—</dd>
               </dl>
               <div class="sm-actions">
                 <button type="button" data-cancel-course>Cancel course</button>
+                <button type="button" data-open-console="science">Open Science Console [4]</button>
                 <button type="button" id="sm-copy-discoveries">Copy discovery record</button>
               </div>
               <p id="sm-discovery-storage" class="sm-muted"></p>
               <p id="sm-navigation-message" role="status"></p>
               <textarea id="sm-discovery-export" readonly hidden aria-label="Copyable discovery history"></textarea>
-              <p class="sm-muted">Select stars directly in the galaxy. Discovery is proximity-based, not granted by clicking. Testing can allow undiscovered destinations.</p>
+              <p class="sm-muted">Select stars directly in the galaxy with left-click to fly, or right-click stars/planets for target options. Discovery is proximity-based.</p>
               <div id="sm-discoveries"><p>No discovery records yet.</p></div>
             `)}
-            ${page('operations', `
-              <h2>Operations</h2>
-              <p>Communications, hails, and external contacts.</p>
-              ${unavailable('Incoming hails, dialogue, diplomacy, and barter are not connected.')}
+            ${page('diplomacy', `
+              <h2>Diplomacy & CONN Subspace Hails <span class="sm-live-badge">LIVE</span></h2>
+              <p class="sm-muted">Communications (CONN) opens live First Contact and D20 diplomatic dialogue with the 10 Andromeda civilizations whenever you enter an inhabited system or hail a star/planet.</p>
+              <div class="sm-card">
+                <p><strong>Active Subspace Channel:</strong> <span id="sm-hail-state">Standby (no active hail)</span></p>
+                <div class="sm-actions">
+                  <select id="sm-diplo-race-select" aria-label="Select Andromeda faction to hail"></select>
+                  <button type="button" id="sm-open-faction-hail">Open CONN Hail Channel</button>
+                  <button type="button" id="sm-toggle-hail">Close Channel</button>
+                </div>
+              </div>
+              <h3>Recent Diplomacy & First Contact Log</h3>
+              <div id="sm-diplomacy-log" class="sm-list"><p class="sm-muted">No subspace contacts logged yet.</p></div>
             `)}
-            ${page('tactical', `
-              <h2>Tactical</h2>
-              <p>Combat is intended for solar systems, not the galaxy map.</p>
-              ${unavailable('Combat-world integration, target selection, firing controls, and hit resolution are not connected. Equipment mode controls do not fire weapons.')}
+            ${page('reputation', `
+              <h2>Reputation Status · 10 Andromeda Civilizations <span class="sm-live-badge">LIVE</span></h2>
+              <p class="sm-muted">Live standing across the 5 Major (Warp 9.95) and 5 Minor (Warp 2.5) Andromeda powers, scaled from -100 (Band -5 Enemy) to +100 (Band +5 Allied). Higher standing unlocks Trade and lowers prices.</p>
+              <div id="sm-reputation-list" class="sm-list"></div>
+            `)}
+            ${page('trade', `
+              <h2>Trade & Supply Barter <span class="sm-live-badge">LIVE</span></h2>
+              <p class="sm-muted">Purchase rations, hull repair alloy, Class 7 photon torpedoes, antimatter, and deuterium directly into Cargo and Engineering tanks using Trade Credits earned from Science surveys and Diplomacy.</p>
+              <div class="sm-card">
+                <dl class="sm-stats">
+                  <dt>Available Trade Credits</dt><dd id="sm-trade-credits">—</dd>
+                  <dt>Active Trading Partner</dt><dd id="sm-trade-partner">—</dd>
+                </dl>
+                <p id="sm-trade-note" class="sm-muted"></p>
+                <div class="sm-actions">
+                  <button type="button" id="sm-trade-reset-partner">Use Shipboard Replicator Exchange</button>
+                  <button type="button" data-show-section="reputation">View Faction Standings</button>
+                </div>
+              </div>
+              <p id="sm-trade-message" class="sm-status-msg" role="status"></p>
+              <div id="sm-trade-catalog" class="sm-list"></div>
             `)}
             ${page('captains-log', `
               <h2>Captain’s Log</h2>
@@ -320,11 +451,71 @@ export function createUI() {
               <div id="ae-journal"><p>No session reports yet.</p></div>
             `)}
             ${page('settings', `
-              <h2>Settings</h2>
-              <h3>Input and interface</h3>
-              <p><kbd>Esc</kbd> opens/closes management without automatically pausing.</p>
-              <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys fly. <kbd>Shift</kbd> boosts manual flight. <kbd>E</kbd> emits the scan pulse. <kbd>P</kbd> manually pauses/resumes during normal gameplay. Mouse wheel over the galaxy zooms.</p>
-              <p class="sm-muted">The menu blocks gameplay keyboard input. Autopilot and ship/Cargo updates continue if running. Close the menu to use P. Closing it does not resume a paused game.</p>
+              <h2>Game Settings & Controls</h2>
+              <h3>Input and station hotkeys</h3>
+              <p><kbd>1</kbd> or <kbd>Esc</kbd> opens/closes the Captain’s Command Panel without pausing simulation.</p>
+              <p><kbd>2</kbd> Engineering Console · <kbd>3</kbd> Tactical Console · <kbd>4</kbd> Science Console (centered at bottom; never blocks flight keys).</p>
+              <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys fly manually. <kbd>Shift</kbd> boosts flight. <kbd>E</kbd> emits scan pulse. <kbd>P</kbd> pauses/resumes. Left-click navigates/enters systems; Right-click opens Target Options Menu; Right-drag orbits camera; Mouse wheel zooms.</p>
+
+              <h3>Console audio</h3>
+              <div class="sm-actions">
+                <button type="button" id="sm-audio-toggle">Console SFX: Enabled</button>
+              </div>
+              <p class="sm-muted">Controls bridge sound effects (Warp, Scans, Alerts, Shields, Transporters, Weapons, and UI selection cues) across stations and flight.</p>
+
+              <h3>Procedural Solar System Visuals</h3>
+              <p class="sm-muted">Seeded procedural stars, rocky/ocean/ice terrains with clouds and scattering atmospheres, storm-banded gas giants with shadowed rings, cratered moons, displaced asteroid belts, and sharper deep-space stars. Changes apply immediately.</p>
+              <div class="sm-card" id="sm-visuals-card">
+                <div class="sm-vis-row">
+                  <div class="sm-actions">
+                    <button type="button" id="sm-visuals-toggle" data-vis-active="true">Procedural Visuals: Enabled</button>
+                    <button type="button" id="sm-visuals-bloom" data-vis-active="true">Bloom Glow: On</button>
+                    <button type="button" id="sm-visuals-flare" data-vis-active="true">Star Lens Flare: On</button>
+                    <button type="button" id="sm-visuals-reset">Reset</button>
+                  </div>
+                  <div class="sm-vis-seg" role="group" aria-label="Procedural visual quality preset">
+                    <button type="button" data-visual-quality="low" aria-pressed="false">Low</button>
+                    <button type="button" data-visual-quality="medium" aria-pressed="false">Medium</button>
+                    <button type="button" data-visual-quality="high" aria-pressed="true">High</button>
+                  </div>
+                </div>
+                <p id="sm-visuals-message" class="sm-status-msg" role="status"></p>
+              </div>
+
+              <h3>Text-to-Voice (Subspace Hails)</h3>
+              <p class="sm-muted">Customize browser speech synthesis for incoming alien hails and first-contact transmissions. Changes apply immediately and persist locally.</p>
+              <div class="sm-card" id="sm-tts-global-card">
+                <div class="sm-actions">
+                  <button type="button" id="sm-tts-toggle">Text-to-Voice: Enabled</button>
+                  <button type="button" id="sm-tts-test">Test Voice</button>
+                  <button type="button" id="sm-tts-reset">Reset Voice Defaults</button>
+                </div>
+                <div class="sm-tts-grid">
+                  <div class="sm-tts-ctrl">
+                    <label for="sm-tts-voice"><span>Default Voice</span></label>
+                    <select id="sm-tts-voice" aria-label="Default Text-to-Voice browser voice">
+                      <option value="">Browser Default Voice</option>
+                    </select>
+                  </div>
+                  <div class="sm-tts-ctrl">
+                    <label for="sm-tts-rate"><span>Global Rate</span><span id="sm-tts-rate-val" class="sm-tts-val">1.00x</span></label>
+                    <input type="range" id="sm-tts-rate" min="0.5" max="1.8" step="0.05" value="1">
+                  </div>
+                  <div class="sm-tts-ctrl">
+                    <label for="sm-tts-pitch"><span>Global Pitch</span><span id="sm-tts-pitch-val" class="sm-tts-val">1.00x</span></label>
+                    <input type="range" id="sm-tts-pitch" min="0.5" max="1.6" step="0.05" value="1">
+                  </div>
+                  <div class="sm-tts-ctrl">
+                    <label for="sm-tts-volume"><span>Volume</span><span id="sm-tts-volume-val" class="sm-tts-val">70%</span></label>
+                    <input type="range" id="sm-tts-volume" min="0" max="1" step="0.05" value="0.7">
+                  </div>
+                </div>
+                <p id="sm-tts-message" class="sm-status-msg" role="status"></p>
+                <details id="sm-tts-factions-wrap">
+                  <summary>Per-Faction Voice Overrides (10 Andromeda Civilizations)</summary>
+                  <div id="sm-tts-factions" class="sm-list"></div>
+                </details>
+              </div>
 
               <h3>Save and load expedition</h3>
               <p class="sm-muted">One browser-local slot. Saves include managed ship systems, Cargo, recorded store history, flight, scan timing, personnel totals, navigation discoveries, and the active course. No automatic saving or loading.</p>
@@ -339,9 +530,7 @@ export function createUI() {
                 accept=".json,application/json" hidden
                 aria-label="Choose an expedition save file">
               <p id="sm-save-message" role="status" aria-live="polite"></p>
-              <p class="sm-muted">Load and Import replace the current expedition and leave it paused. Close management, then press P to resume. Import does not overwrite the browser slot; use Save afterward if desired.</p>
-              <p class="sm-muted">Export captures the current expedition, not an older browser slot. Keep exported files as separate backups. Browser saves are specific to this site/browser and can be lost if site data is cleared.</p>
-              <p class="sm-muted">UI session reports, camera/zoom, graphics settings, and offline catch-up are not included. The individual Crew roster is not implemented.</p>
+              <p class="sm-muted">Load and Import replace the current expedition and leave it paused. Close Command, then press P to resume. Import does not overwrite the browser slot; use Save afterward if desired.</p>
 
               <h3>Store connection</h3>
               <p id="sm-store-diagnostics">Central store not connected. The UI never initializes it.</p>
@@ -351,7 +540,7 @@ export function createUI() {
             `)}
           </div>
         </div>
-        <footer class="sm-footer">Esc: close · Opening management does not pause the simulation · No minimap</footer>
+        <footer class="sm-footer">1 / Esc: Command Panel · 2: Engineering · 3: Tactical · 4: Science · Opening panels does not pause simulation</footer>
       </div>
     </section>
     <div id="toast" aria-hidden="true"></div>
@@ -385,16 +574,66 @@ export function createUI() {
   let fileReading = false;
   let saveOperation = false;
 
-  const managed = {
-    engineering: {
-      domain: 'shipSystems',
-      label: 'Engineering',
-      adapter: getEngineeringPanel,
-      renderer: null,
-      signature: '',
-      dirty: true,
-      error: ''
+  const consoleDock = createConsoleDock();
+  const engineeringConsole = createEngineeringConsole({
+    getStore: () => connectedStore,
+    onReport: msg => report(msg, { source: 'Engineering Station' })
+  });
+  const tacticalConsole = createTacticalConsole({
+    getStore: () => connectedStore,
+    onReport: msg => report(msg, { source: 'Tactical Station' })
+  });
+  const scienceConsole = createScienceConsole({
+    onReport: msg => report(msg, { source: 'Science Station' })
+  });
+
+  consoleDock.registerStation('engineering', engineeringConsole);
+  consoleDock.registerStation('tactical', tacticalConsole);
+  consoleDock.registerStation('science', scienceConsole);
+
+  let crewSignature = '';
+  let diploSignature = '';
+  let repSignature = '';
+  let tradeSignature = '';
+  let ttsSignature = '';
+  let visualsSignature = '';
+
+  const connOverlays = createConnOverlays({
+    onApproach(target) {
+      if (!target) return;
+      if (target.kind === 'planet') {
+        window.dispatchEvent(new CustomEvent('andromeda:navigate-planet', {
+          detail: { planetID: target.id }
+        }));
+      } else if (target.id) {
+        navigateTo(target.id);
+      }
+      refreshLive();
     },
+    onEnterSystem(target) {
+      if (!target?.id) return;
+      enterSystem(target.id);
+      refreshLive();
+    },
+    onInspectScience(target) {
+      if (opened) setOpen(false);
+      consoleDock.setActive('science');
+      scienceConsole.inspectTarget(target);
+    },
+    onOpenTrade(target) {
+      const sysId = target?.systemID || (target?.kind === 'star' ? target?.id : null);
+      if (sysId && getSystemFaction(sysId)) {
+        hailTradeSystemID = sysId;
+      }
+      tradeSignature = '';
+      setOpen(true, 'trade');
+    },
+    onReport(msg) {
+      report(msg, { source: 'CONN' });
+    }
+  });
+
+  const managed = {
     cargo: {
       domain: 'cargo',
       label: 'Cargo',
@@ -553,6 +792,9 @@ export function createUI() {
         navSignature = '';
       }
 
+      const snapShip = change?.state?.shipSystems;
+      if (snapShip) syncCompletedRepairs(snapShip);
+
       if (recorded) {
         historyDirty = true;
 
@@ -561,6 +803,11 @@ export function createUI() {
           syncUnread();
         }
       }
+
+      crewSignature = '';
+      tradeSignature = '';
+      engineeringConsole.refresh();
+      tacticalConsole.refresh();
     });
 
     if (typeof off !== 'function') {
@@ -590,6 +837,8 @@ export function createUI() {
 
     if (opened && managed[active]) refreshManagedPanel(active);
     if (opened && active === 'captains-log') refreshStoreHistory();
+    engineeringConsole.refresh();
+    tacticalConsole.refresh();
   }
 
   function discoverStore() {
@@ -602,7 +851,6 @@ export function createUI() {
         attachStore(getGameStore());
       }
     } catch (error) {
-      panelFailure('engineering', error);
       panelFailure('cargo', error);
     }
   }
@@ -708,6 +956,10 @@ export function createUI() {
       case 'fire.automatically-suppressed':
         return 'Fire automatically suppressed: '
           + String(payload.incidentID) + '.';
+      case 'cargo.resupplied':
+        return `Cargo resupplied: +${payload.amount} ${payload.itemID} (${payload.reason || 'Trade'}).`;
+      case 'fuel.resupplied':
+        return `Reactor fuel resupplied: +${Number(payload.antimatter || 0).toFixed(1)} AM, +${Number(payload.deuterium || 0).toFixed(1)} D2.`;
       default:
         return String(event.type || 'Recorded event');
     }
@@ -1048,8 +1300,705 @@ export function createUI() {
 
     if (managed[active]) refreshManagedPanel(active);
     if (active === 'captains-log') refreshStoreHistory();
+    if (active === 'crew') renderCrewPage();
+    if (active === 'diplomacy') renderDiplomacyPage();
+    if (active === 'reputation') renderReputationPage();
+    if (active === 'trade') renderTradePage();
+    if (active === 'settings') {
+      renderVisualSettings();
+      renderTtsSettings();
+    }
+    syncBridgeSeatsUI();
+    syncAudioButton();
     refreshSaveControls();
   }
+
+  function renderCrewPage() {
+    if (disposed) return;
+    const summary = getCrewSummary();
+    setText(
+      'sm-crew-summary-line',
+      `${summary.healthy} healthy · ${summary.sickbay}/${summary.maxSickbay} Sickbay · ${summary.repairing} repairing · ${summary.idle} idle`
+    );
+
+    const roster = getCrewRoster().filter(c => crewFilter === 'All' || c.dept === crewFilter);
+    const sig = JSON.stringify([crewFilter, summary, roster]);
+    if (sig === crewSignature) return;
+    crewSignature = sig;
+
+    const listEl = $('#sm-crew-roster');
+    if (!listEl) return;
+    listEl.innerHTML = roster.map(c => {
+      const seatBadge = c.bridgeSeat ? `<span class="sm-chip good">Bridge: ${escapeHTML(c.bridgeSeat)}</span>` : '';
+      const sickBadge = c.sickbay ? '<span class="sm-chip bad">Sickbay</span>' : '';
+      const jobBadge = c.assignment?.active
+        ? `<span class="sm-chip warn">Assigned: ${escapeHTML(c.assignment.systemID)}</span>`
+        : '';
+      return `
+        <div class="sm-crew-row" data-crew-id="${escapeHTML(c.id)}">
+          <div class="sm-row-main">
+            <div class="sm-row-title">${escapeHTML(c.name)} ${seatBadge} ${sickBadge} ${jobBadge}</div>
+            <div class="sm-row-sub">${escapeHTML(c.dept)} · ${escapeHTML(c.specialty)} · Repair Skill Lvl ${c.repairSkill}</div>
+          </div>
+          <div class="sm-row-actions">
+            <button type="button" data-crew-sickbay="${escapeHTML(c.id)}">${c.sickbay ? 'Discharge Sickbay' : 'Admit Sickbay'}</button>
+            ${c.assignment?.active
+              ? `<button type="button" data-crew-standdown="${escapeHTML(c.id)}">Stand Down</button>`
+              : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderDiplomacyPage() {
+    if (disposed) return;
+    const races = getAllRaceStatuses();
+    const discoveredSet = new Set(getDiscoveryRecords().map(r => r.systemID));
+    const localFaction = currentSystemID ? getSystemFaction(currentSystemID) : null;
+    const log = getDiplomacyLog();
+
+    const sig = JSON.stringify([currentSystemID, previewHailActive, races.map(r => [r.id, r.contacted, r.band]), log.slice(0, 12)]);
+    if (sig === diploSignature) return;
+    diploSignature = sig;
+
+    const selectEl = $('#sm-diplo-race-select');
+    if (selectEl) {
+      const prev = selectEl.value;
+      const available = races.filter(r => r.contacted || discoveredSet.has(r.homeSystemID) || localFaction?.id === r.id);
+      const list = available.length ? available : races;
+      selectEl.innerHTML = list.map(r => {
+        const homeTag = (r.contacted || discoveredSet.has(r.homeSystemID)) ? ` · ${r.homeSystemID}` : '';
+        return `<option value="${escapeHTML(r.homeSystemID || '')}">${escapeHTML(r.name)} (${escapeHTML(r.leader)}${escapeHTML(homeTag)})</option>`;
+      }).join('');
+      if (localFaction && list.some(r => r.id === localFaction.id)) {
+        selectEl.value = currentSystemID;
+      } else if (prev && [...selectEl.options].some(o => o.value === prev)) {
+        selectEl.value = prev;
+      }
+    }
+
+    const logEl = $('#sm-diplomacy-log');
+    if (logEl) {
+      logEl.innerHTML = log.length
+        ? log.slice(0, 20).map(entry => `
+          <article class="sm-report">
+            <header>${escapeHTML(new Date(entry.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}</header>
+            <p>${escapeHTML(entry.text)}</p>
+          </article>
+        `).join('')
+        : '<p class="sm-muted">No subspace contacts logged yet. Enter an inhabited solar system or right-click a star to Hail.</p>';
+    }
+  }
+
+  function renderReputationPage() {
+    if (disposed) return;
+    const races = getAllRaceStatuses();
+    const discoveredSet = new Set(getDiscoveryRecords().map(r => r.systemID));
+    const sig = JSON.stringify([races.map(r => [r.id, r.score, r.band, r.contacted]), [...discoveredSet]]);
+    if (sig === repSignature) return;
+    repSignature = sig;
+
+    const listEl = $('#sm-reputation-list');
+    if (!listEl) return;
+    listEl.innerHTML = races.map(r => {
+      const bandClass = r.band >= 1 ? 'good' : r.band <= -2 ? 'bad' : '';
+      const pctAdj = Math.round((r.priceMultiplier - 1) * 100);
+      const priceStr = pctAdj === 0 ? 'Standard (0%)' : `${pctAdj > 0 ? '+' : ''}${pctAdj}% price`;
+      const knownSystem = r.contacted || discoveredSet.has(r.homeSystemID);
+      return `
+        <div class="sm-rep-row">
+          <div class="sm-row-main">
+            <div class="sm-row-title">${escapeHTML(r.name)} <span class="sm-chip">${escapeHTML(r.tier)} · Warp ${r.maxWarp}</span> <span class="sm-chip ${bandClass}">${r.band >= 0 ? '+' : ''}${r.band} · ${escapeHTML(r.bandLabel)}</span></div>
+            <div class="sm-row-sub">${escapeHTML(r.leader)} · ${escapeHTML(r.archetype)} · Sector: ${knownSystem ? escapeHTML(r.homeSystemID) : 'Uncharted'}</div>
+            <div class="sm-row-sub">Score: ${r.score} / 100 · Trade: ${r.tradeAllowed ? `Permitted (${priceStr})` : `Locked (Needs Band +${r.tradeThreshold})`}</div>
+          </div>
+          <div class="sm-row-actions">
+            <span class="sm-chip ${r.contacted ? 'good' : ''}">${r.contacted ? 'Contacted' : 'No Contact'}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderTradePage() {
+    if (disposed) return;
+    const activeTradeSys = currentSystemID || hailTradeSystemID;
+    const ctx = getMarketContext(activeTradeSys);
+    const credits = getTradeCredits();
+    setText('sm-trade-credits', `${credits} CR`);
+    setText('sm-trade-partner', ctx.partnerLabel);
+    setText('sm-trade-note', ctx.note);
+
+    const resetBtn = $('#sm-trade-reset-partner');
+    if (resetBtn) resetBtn.hidden = !hailTradeSystemID || Boolean(currentSystemID);
+
+    const cargoItems = connectedStore?.getState?.()?.cargo?.items || {};
+    const shipRes = connectedStore?.getState?.()?.shipSystems?.resources || {};
+    const sig = JSON.stringify([credits, ctx, cargoItems, shipRes]);
+    if (sig === tradeSignature) return;
+    tradeSignature = sig;
+
+    const catEl = $('#sm-trade-catalog');
+    if (!catEl) return;
+    catEl.innerHTML = TRADE_CATALOG.map(offer => {
+      const price = Math.max(10, Math.round(offer.basePrice * ctx.priceMultiplier));
+      const disabled = !ctx.tradeAllowed || credits < price || !connectedStore;
+      let stockNote = '';
+      if (offer.kind === 'cargo') {
+        const cur = cargoItems[offer.itemID]?.amount;
+        if (Number.isFinite(cur)) stockNote = `In Cargo: ${offer.itemID === 'food' ? cur.toFixed(1) + '%' : cur}`;
+      } else {
+        const cur = shipRes[offer.itemID];
+        if (Number.isFinite(cur)) stockNote = `In Tank: ${cur.toFixed(1)} u`;
+      }
+      return `
+        <div class="sm-trade-row">
+          <div class="sm-row-main">
+            <div class="sm-row-title">${escapeHTML(offer.label)}</div>
+            <div class="sm-row-sub">${escapeHTML(stockNote || 'Shipboard transfer')} · Price: ${price} CR</div>
+          </div>
+          <div class="sm-row-actions">
+            <button type="button" data-buy-offer="${escapeHTML(offer.id)}" ${disabled ? 'disabled' : ''}>Buy · ${price} CR</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function syncBridgeSeatsUI() {
+    if (disposed) return;
+    bridgeSeats = getBridgeSeats();
+    let assignedCount = 0;
+    const summaryParts = [];
+
+    for (const seat of ['engineering', 'tactical', 'science']) {
+      const sel = $('#sm-seat-' + seat);
+      const status = $('#sm-seat-status-' + seat);
+      const officerId = bridgeSeats[seat] || '';
+      if (sel && sel.value !== officerId) sel.value = officerId;
+
+      const officer = BRIDGE_CANDIDATES.find(c => c.id === officerId) || null;
+      if (officer) {
+        assignedCount += 1;
+        if (status) status.textContent = `${officer.name} — ${officer.specialty}`;
+        summaryParts.push(`${seat.toUpperCase()}: ${officer.name}`);
+      } else {
+        if (status) status.textContent = 'Vacant — Assign from roster';
+        summaryParts.push(`${seat.toUpperCase()}: Vacant`);
+      }
+    }
+
+    setText('sm-seat-count', `${assignedCount} / 3 assigned`);
+    setText('sm-bridge-summary', summaryParts.join(' · '));
+  }
+
+  function syncAudioButton() {
+    const btn = $('#sm-audio-toggle');
+    if (btn) {
+      btn.textContent = isConsoleMuted()
+        ? 'Console SFX: Muted (Click to Enable)'
+        : 'Console SFX: Enabled (Click to Mute)';
+    }
+  }
+
+  function renderVisualSettings(force = false) {
+    if (disposed) return;
+    const cfg = getProceduralVisualSettings();
+    const sig = JSON.stringify(cfg);
+    if (!force && sig === visualsSignature) return;
+    visualsSignature = sig;
+
+    const toggleBtn = $('#sm-visuals-toggle');
+    if (toggleBtn) {
+      toggleBtn.textContent = cfg.enabled
+        ? 'Procedural Visuals: Enabled'
+        : 'Procedural Visuals: Disabled';
+      toggleBtn.dataset.visActive = String(cfg.enabled);
+    }
+
+    const bloomBtn = $('#sm-visuals-bloom');
+    if (bloomBtn) {
+      bloomBtn.textContent = cfg.bloom ? 'Bloom Glow: On' : 'Bloom Glow: Off';
+      bloomBtn.dataset.visActive = String(cfg.enabled && cfg.bloom);
+      bloomBtn.disabled = !cfg.enabled;
+    }
+
+    const flareBtn = $('#sm-visuals-flare');
+    if (flareBtn) {
+      flareBtn.textContent = cfg.lensFlare ? 'Star Lens Flare: On' : 'Star Lens Flare: Off';
+      flareBtn.dataset.visActive = String(cfg.enabled && cfg.lensFlare);
+      flareBtn.disabled = !cfg.enabled;
+    }
+
+    for (const qBtn of root.querySelectorAll('[data-visual-quality]')) {
+      const q = qBtn.dataset.visualQuality;
+      qBtn.setAttribute('aria-pressed', String(cfg.quality === q));
+      qBtn.disabled = !cfg.enabled;
+    }
+  }
+
+  function renderTtsSettings(force = false) {
+    if (disposed) return;
+    const cfg = getVoiceSettings();
+    const voices = listAvailableVoices();
+    const voiceKey = voices.map(v => `${v.voiceURI}|${v.name}|${v.lang}`).join(';');
+    const sig = JSON.stringify([cfg, voiceKey]);
+    if (!force && sig === ttsSignature) return;
+    ttsSignature = sig;
+
+    const toggleBtn = $('#sm-tts-toggle');
+    if (toggleBtn) {
+      toggleBtn.textContent = cfg.enabled
+        ? 'Text-to-Voice: Enabled'
+        : 'Text-to-Voice: Disabled';
+    }
+
+    const globalVoiceSel = $('#sm-tts-voice');
+    if (globalVoiceSel) {
+      const optionsHTML = [
+        '<option value="">Browser Default Voice</option>',
+        ...voices.map(v => {
+          const uri = v.voiceURI || v.name || '';
+          const label = v.lang ? `${v.name} (${v.lang})` : v.name;
+          return `<option value="${escapeHTML(uri)}">${escapeHTML(label)}</option>`;
+        })
+      ].join('');
+      if (globalVoiceSel.innerHTML !== optionsHTML) {
+        globalVoiceSel.innerHTML = optionsHTML;
+      }
+      globalVoiceSel.value = cfg.voiceURI || '';
+    }
+
+    const rateInput = $('#sm-tts-rate');
+    if (rateInput && document.activeElement !== rateInput) rateInput.value = String(cfg.rate);
+    setText('sm-tts-rate-val', `${cfg.rate.toFixed(2)}x`);
+
+    const pitchInput = $('#sm-tts-pitch');
+    if (pitchInput && document.activeElement !== pitchInput) pitchInput.value = String(cfg.pitch);
+    setText('sm-tts-pitch-val', `${cfg.pitch.toFixed(2)}x`);
+
+    const volInput = $('#sm-tts-volume');
+    if (volInput && document.activeElement !== volInput) volInput.value = String(cfg.volume);
+    setText('sm-tts-volume-val', `${Math.round(cfg.volume * 100)}%`);
+
+    const factionsEl = $('#sm-tts-factions');
+    if (factionsEl) {
+      const activeRaceCtrl = document.activeElement?.dataset?.ttsFactionRate
+        || document.activeElement?.dataset?.ttsFactionPitch
+        || document.activeElement?.dataset?.ttsFactionVoice
+        || '';
+      if (!activeRaceCtrl || force) {
+        factionsEl.innerHTML = ANDROMEDA_RACES.map(race => {
+          const ov = cfg.factions?.[race.id] || {};
+          const effRate = ov.rate ?? Math.max(0.5, Math.min(2.0, (race.voice?.rate ?? 1.0) * cfg.rate));
+          const effPitch = ov.pitch ?? Math.max(0.3, Math.min(2.0, (race.voice?.pitch ?? 1.0) * cfg.pitch));
+          const hasOv = Boolean(ov.voiceURI || ov.rate != null || ov.pitch != null);
+          const voiceOptions = [
+            '<option value="">Use Global Voice</option>',
+            ...voices.map(v => {
+              const uri = v.voiceURI || v.name || '';
+              const label = v.lang ? `${v.name} (${v.lang})` : v.name;
+              const selected = (ov.voiceURI || '') === uri ? 'selected' : '';
+              return `<option value="${escapeHTML(uri)}" ${selected}>${escapeHTML(label)}</option>`;
+            })
+          ].join('');
+          return `
+            <div class="sm-tts-faction-card" data-tts-race="${escapeHTML(race.id)}">
+              <div class="sm-tts-faction-head">
+                <div>
+                  <div class="sm-row-title">${escapeHTML(race.name)} · ${escapeHTML(race.leader)}</div>
+                  <div class="sm-row-sub">Default profile: Pitch ${(race.voice?.pitch ?? 1).toFixed(2)}x · Rate ${(race.voice?.rate ?? 1).toFixed(2)}x${hasOv ? ' · Custom override active' : ''}</div>
+                </div>
+                <div class="sm-row-actions">
+                  <button type="button" data-tts-faction-test="${escapeHTML(race.id)}">Preview</button>
+                  <button type="button" data-tts-faction-reset="${escapeHTML(race.id)}" ${hasOv ? '' : 'disabled'}>Reset</button>
+                </div>
+              </div>
+              <div class="sm-tts-faction-controls">
+                <div class="sm-tts-ctrl">
+                  <label for="sm-tts-fvoice-${escapeHTML(race.id)}"><span>Voice</span></label>
+                  <select id="sm-tts-fvoice-${escapeHTML(race.id)}" data-tts-faction-voice="${escapeHTML(race.id)}">${voiceOptions}</select>
+                </div>
+                <div class="sm-tts-ctrl">
+                  <label for="sm-tts-frate-${escapeHTML(race.id)}"><span>Rate</span><span class="sm-tts-val" data-tts-frate-val="${escapeHTML(race.id)}">${effRate.toFixed(2)}x</span></label>
+                  <input type="range" id="sm-tts-frate-${escapeHTML(race.id)}" data-tts-faction-rate="${escapeHTML(race.id)}" min="0.5" max="1.8" step="0.05" value="${effRate.toFixed(2)}">
+                </div>
+                <div class="sm-tts-ctrl">
+                  <label for="sm-tts-fpitch-${escapeHTML(race.id)}"><span>Pitch</span><span class="sm-tts-val" data-tts-fpitch-val="${escapeHTML(race.id)}">${effPitch.toFixed(2)}x</span></label>
+                  <input type="range" id="sm-tts-fpitch-${escapeHTML(race.id)}" data-tts-faction-pitch="${escapeHTML(race.id)}" min="0.5" max="1.6" step="0.05" value="${effPitch.toFixed(2)}">
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+  }
+
+  for (const sel of root.querySelectorAll('[data-bridge-seat]')) {
+    listen(sel, 'change', event => {
+      const seat = sel.dataset.bridgeSeat;
+      const nextId = sel.value || '';
+      bridgeSeats = setBridgeSeat(seat, nextId);
+      crewSignature = '';
+      syncBridgeSeatsUI();
+      if (active === 'crew') renderCrewPage();
+
+      const officer = BRIDGE_CANDIDATES.find(c => c.id === nextId);
+      report(
+        officer
+          ? `Assigned ${officer.name} to ${seat.toUpperCase()} bridge station.`
+          : `Cleared ${seat.toUpperCase()} bridge station assignment.`,
+        { source: 'Command Roster' }
+      );
+      releaseMouseFocus(event);
+    });
+  }
+
+  listen($('#sm-crew-filters'), 'click', event => {
+    const btn = event.target.closest('[data-crew-dept]');
+    if (!btn) return;
+    crewFilter = btn.dataset.crewDept || 'All';
+    for (const b of root.querySelectorAll('[data-crew-dept]')) {
+      b.setAttribute('aria-pressed', String(b === btn));
+    }
+    crewSignature = '';
+    renderCrewPage();
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-crew-roster'), 'click', event => {
+    const sickBtn = event.target.closest('[data-crew-sickbay]');
+    if (sickBtn) {
+      const res = toggleCrewSickbay(sickBtn.dataset.crewSickbay);
+      setText('sm-crew-message', res.ok ? (res.sickbay ? 'Crew member admitted to Sickbay.' : 'Crew member cleared for duty.') : res.message);
+      crewSignature = '';
+      renderCrewPage();
+      releaseMouseFocus(event);
+      return;
+    }
+
+    const standBtn = event.target.closest('[data-crew-standdown]');
+    if (standBtn) {
+      clearCrewAssignment(standBtn.dataset.crewStanddown);
+      setText('sm-crew-message', 'Crew repair assignment cleared.');
+      crewSignature = '';
+      renderCrewPage();
+      releaseMouseFocus(event);
+      return;
+    }
+  });
+
+  listen($('#sm-open-faction-hail'), 'click', event => {
+    const sysId = $('#sm-diplo-race-select')?.value;
+    if (!sysId) return;
+    const faction = getSystemFaction(sysId);
+    connOverlays.setIncomingHail({
+      active: true,
+      systemID: sysId,
+      from: faction?.name || sysId,
+      openCard: true
+    });
+    setOpen(false);
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-trade-reset-partner'), 'click', event => {
+    hailTradeSystemID = null;
+    tradeSignature = '';
+    renderTradePage();
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-trade-catalog'), 'click', event => {
+    const btn = event.target.closest('[data-buy-offer]');
+    if (!btn) return;
+    const activeTradeSys = currentSystemID || hailTradeSystemID;
+    const res = executeMarketPurchase(btn.dataset.buyOffer, {
+      currentSystemID: activeTradeSys,
+      store: connectedStore,
+      resupplyCargo,
+      resupplyFuel
+    });
+    setText('sm-trade-message', res.message);
+    if (res.ok) {
+      report(res.message, { source: 'Trade Exchange' });
+      for (const panel of Object.values(managed)) panel.dirty = true;
+      engineeringConsole.refresh();
+    }
+    tradeSignature = '';
+    renderTradePage();
+    releaseMouseFocus(event);
+  });
+
+  listen(window, 'andromeda:environment-changed', event => {
+    currentEnvironment = event.detail?.environment || 'galaxy';
+    currentSystemID = event.detail?.systemID || null;
+    if (currentEnvironment === 'solar-system') {
+      hailTradeSystemID = null;
+    }
+    diploSignature = '';
+    tradeSignature = '';
+    if (opened && active === 'diplomacy') renderDiplomacyPage();
+    if (opened && active === 'trade') renderTradePage();
+  });
+
+  listen(window, 'andromeda:crew-changed', () => {
+    crewSignature = '';
+    if (opened && active === 'crew') renderCrewPage();
+  });
+
+  listen(window, 'andromeda:diplomacy-changed', () => {
+    diploSignature = '';
+    repSignature = '';
+    tradeSignature = '';
+    if (opened && active === 'diplomacy') renderDiplomacyPage();
+    if (opened && active === 'reputation') renderReputationPage();
+    if (opened && active === 'trade') renderTradePage();
+  });
+
+  listen(window, 'andromeda:bridge-officers-changed', () => {
+    bridgeSeats = getBridgeSeats();
+    crewSignature = '';
+    syncBridgeSeatsUI();
+    if (opened && active === 'crew') renderCrewPage();
+  });
+
+  for (const btn of root.querySelectorAll('[data-open-console]')) {
+    listen(btn, 'click', event => {
+      const station = btn.dataset.openConsole;
+      setOpen(false);
+      unlockConsoleAudio();
+      CONSOLE_SFX.select();
+      consoleDock.setActive(station);
+      releaseMouseFocus(event);
+    });
+  }
+
+  listen($('#sm-toggle-hail'), 'click', event => {
+    connOverlays.setIncomingHail(null);
+    diploSignature = '';
+    if (opened && active === 'diplomacy') renderDiplomacyPage();
+    releaseMouseFocus(event);
+  });
+
+  listen(window, 'andromeda:incoming-hail-changed', event => {
+    previewHailActive = Boolean(event.detail?.active);
+    setText(
+      'sm-hail-state',
+      previewHailActive
+        ? `Incoming hail active (${event.detail?.from || 'CONN'} — see bottom-right HAIL button)`
+        : 'Standby (no active hail)'
+    );
+    diploSignature = '';
+    if (opened && active === 'diplomacy') renderDiplomacyPage();
+  });
+
+  listen($('#sm-audio-toggle'), 'click', event => {
+    const nextMuted = !isConsoleMuted();
+    setConsoleMuted(nextMuted);
+    if (!nextMuted) {
+      unlockConsoleAudio();
+      CONSOLE_SFX.select();
+    }
+    syncAudioButton();
+    releaseMouseFocus(event);
+  });
+
+  listen(window, 'andromeda:console-audio-changed', syncAudioButton);
+
+  listen($('#sm-visuals-toggle'), 'click', event => {
+    const nextEnabled = !getProceduralVisualSettings().enabled;
+    saveProceduralVisualSettings({ enabled: nextEnabled });
+    unlockConsoleAudio();
+    CONSOLE_SFX.select();
+    setText(
+      'sm-visuals-message',
+      nextEnabled
+        ? 'Procedural Solar System Visuals enabled.'
+        : 'Procedural Solar System Visuals disabled (classic look active).'
+    );
+    visualsSignature = '';
+    renderVisualSettings(true);
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-visuals-bloom'), 'click', event => {
+    const nextBloom = !getProceduralVisualSettings().bloom;
+    saveProceduralVisualSettings({ bloom: nextBloom });
+    unlockConsoleAudio();
+    CONSOLE_SFX.select();
+    setText('sm-visuals-message', nextBloom ? 'HDR star bloom enabled.' : 'HDR star bloom disabled.');
+    visualsSignature = '';
+    renderVisualSettings(true);
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-visuals-flare'), 'click', event => {
+    const nextFlare = !getProceduralVisualSettings().lensFlare;
+    saveProceduralVisualSettings({ lensFlare: nextFlare });
+    unlockConsoleAudio();
+    CONSOLE_SFX.select();
+    setText('sm-visuals-message', nextFlare ? 'Star lens flare enabled.' : 'Star lens flare disabled.');
+    visualsSignature = '';
+    renderVisualSettings(true);
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-visuals-reset'), 'click', event => {
+    resetProceduralVisualSettings();
+    unlockConsoleAudio();
+    CONSOLE_SFX.select();
+    setText('sm-visuals-message', 'Restored default procedural visual settings (High, Bloom On, Lens Flare On).');
+    visualsSignature = '';
+    renderVisualSettings(true);
+    releaseMouseFocus(event);
+  });
+
+  for (const qBtn of root.querySelectorAll('[data-visual-quality]')) {
+    listen(qBtn, 'click', event => {
+      const quality = qBtn.dataset.visualQuality;
+      saveProceduralVisualSettings({ quality });
+      unlockConsoleAudio();
+      CONSOLE_SFX.select();
+      setText('sm-visuals-message', `Visual quality set to ${quality.toUpperCase()}.`);
+      visualsSignature = '';
+      renderVisualSettings(true);
+      releaseMouseFocus(event);
+    });
+  }
+
+  disposers.push(onProceduralVisualSettingsChanged(() => {
+    visualsSignature = '';
+    if (opened && active === 'settings') renderVisualSettings(true);
+  }));
+
+  listen($('#sm-tts-toggle'), 'click', event => {
+    const nextEnabled = !getVoiceSettings().enabled;
+    saveVoiceSettings({ enabled: nextEnabled });
+    if (!nextEnabled) stopSpeaking();
+    setText('sm-tts-message', nextEnabled ? 'Text-to-Voice enabled.' : 'Text-to-Voice disabled.');
+    ttsSignature = '';
+    renderTtsSettings(true);
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-tts-voice'), 'change', event => {
+    saveVoiceSettings({ voiceURI: event.currentTarget.value || '' });
+    setText('sm-tts-message', 'Default voice updated.');
+    ttsSignature = '';
+    renderTtsSettings(true);
+  });
+
+  listen($('#sm-tts-rate'), 'input', event => {
+    const val = Number(event.currentTarget.value);
+    saveVoiceSettings({ rate: val });
+    setText('sm-tts-rate-val', `${val.toFixed(2)}x`);
+  });
+
+  listen($('#sm-tts-pitch'), 'input', event => {
+    const val = Number(event.currentTarget.value);
+    saveVoiceSettings({ pitch: val });
+    setText('sm-tts-pitch-val', `${val.toFixed(2)}x`);
+  });
+
+  listen($('#sm-tts-volume'), 'input', event => {
+    const val = Number(event.currentTarget.value);
+    saveVoiceSettings({ volume: val });
+    setText('sm-tts-volume-val', `${Math.round(val * 100)}%`);
+  });
+
+  listen($('#sm-tts-test'), 'click', event => {
+    const res = speakTextWithSettings(
+      'Subspace hail received from the Andromeda frontier. U.S.S. Causality, standing by.'
+    );
+    setText('sm-tts-message', res.ok ? 'Playing global voice test.' : res.reason);
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-tts-reset'), 'click', event => {
+    stopSpeaking();
+    resetVoiceSettings();
+    setText('sm-tts-message', 'Restored default global and per-faction voice settings.');
+    ttsSignature = '';
+    renderTtsSettings(true);
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-tts-factions'), 'change', event => {
+    const sel = event.target.closest('[data-tts-faction-voice]');
+    if (!sel) return;
+    const raceId = sel.dataset.ttsFactionVoice;
+    setFactionVoiceOverride(raceId, { voiceURI: sel.value || '' });
+    setText('sm-tts-message', `Updated voice override for ${raceId}.`);
+    ttsSignature = '';
+    renderTtsSettings(true);
+  });
+
+  listen($('#sm-tts-factions'), 'input', event => {
+    const cssEscape = val => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(val) : String(val));
+    const rateEl = event.target.closest('[data-tts-faction-rate]');
+    if (rateEl) {
+      const raceId = rateEl.dataset.ttsFactionRate;
+      const val = Number(rateEl.value);
+      setFactionVoiceOverride(raceId, { rate: val });
+      const valSpan = root.querySelector(`[data-tts-frate-val="${cssEscape(raceId)}"]`);
+      if (valSpan) valSpan.textContent = `${val.toFixed(2)}x`;
+      const resetBtn = root.querySelector(`[data-tts-faction-reset="${cssEscape(raceId)}"]`);
+      if (resetBtn) resetBtn.disabled = false;
+      return;
+    }
+    const pitchEl = event.target.closest('[data-tts-faction-pitch]');
+    if (pitchEl) {
+      const raceId = pitchEl.dataset.ttsFactionPitch;
+      const val = Number(pitchEl.value);
+      setFactionVoiceOverride(raceId, { pitch: val });
+      const valSpan = root.querySelector(`[data-tts-fpitch-val="${cssEscape(raceId)}"]`);
+      if (valSpan) valSpan.textContent = `${val.toFixed(2)}x`;
+      const resetBtn = root.querySelector(`[data-tts-faction-reset="${cssEscape(raceId)}"]`);
+      if (resetBtn) resetBtn.disabled = false;
+    }
+  });
+
+  listen($('#sm-tts-factions'), 'click', event => {
+    const testBtn = event.target.closest('[data-tts-faction-test]');
+    if (testBtn) {
+      const raceId = testBtn.dataset.ttsFactionTest;
+      const race = ANDROMEDA_RACES.find(r => r.id === raceId);
+      if (race) {
+        const res = speakTextWithSettings(race.greeting, {
+          raceId: race.id,
+          raceVoice: race.voice
+        });
+        setText(
+          'sm-tts-message',
+          res.ok ? `Previewing ${race.leader} (${race.name}).` : res.reason
+        );
+      }
+      releaseMouseFocus(event);
+      return;
+    }
+    const resetBtn = event.target.closest('[data-tts-faction-reset]');
+    if (resetBtn) {
+      const raceId = resetBtn.dataset.ttsFactionReset;
+      clearFactionVoiceOverride(raceId);
+      setText('sm-tts-message', `Cleared voice override for ${raceId}.`);
+      ttsSignature = '';
+      renderTtsSettings(true);
+      releaseMouseFocus(event);
+    }
+  });
+
+  disposers.push(onVoicesChanged(() => {
+    ttsSignature = '';
+    if (opened && active === 'settings') renderTtsSettings(true);
+  }));
+
+  listen(window, 'andromeda:tts-settings-changed', () => {
+    ttsSignature = '';
+    if (opened && active === 'settings') renderTtsSettings();
+  });
 
   for (const tab of root.querySelectorAll('[data-section]')) {
     listen(tab, 'click', event => {
@@ -1258,15 +2207,72 @@ export function createUI() {
     }
   });
 
+  function isEditableTarget(event) {
+    const path = typeof event?.composedPath === 'function' ? event.composedPath() : [];
+    for (const node of path) {
+      if (node instanceof Element && (node.matches('input, textarea, select') || node.isContentEditable)) {
+        return true;
+      }
+    }
+    let activeEl = document.activeElement;
+    while (activeEl?.shadowRoot?.activeElement) {
+      activeEl = activeEl.shadowRoot.activeElement;
+    }
+    return Boolean(
+      activeEl instanceof Element
+      && (activeEl.matches('input, textarea, select') || activeEl.isContentEditable)
+    );
+  }
+
   // Registered before main.js. Target controls keep their normal behavior.
   listen(window, 'keydown', event => {
-    if (event.key === 'Escape' || event.code === 'Escape') {
-      if (event.isComposing) return;
+    if (event.isComposing) return;
 
+    const editing = isEditableTarget(event);
+    const hasModifier = event.ctrlKey || event.metaKey || event.altKey;
+
+    if (event.key === 'Escape' || event.code === 'Escape') {
+      if (!opened && connOverlays.isMenuOpen()) {
+        return;
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
       if (!event.repeat) setOpen(!opened);
       return;
+    }
+
+    if (!editing && !hasModifier && (event.code === 'Digit1' || event.code === 'Numpad1')) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) setOpen(!opened);
+      return;
+    }
+
+    if (!editing && !hasModifier) {
+      const stationByCode = {
+        Digit2: 'engineering',
+        Numpad2: 'engineering',
+        Digit3: 'tactical',
+        Numpad3: 'tactical',
+        Digit4: 'science',
+        Numpad4: 'science'
+      }[event.code];
+
+      if (stationByCode) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) {
+          unlockConsoleAudio();
+          CONSOLE_SFX.select();
+          if (opened) {
+            setOpen(false);
+            consoleDock.setActive(stationByCode);
+          } else {
+            consoleDock.toggle(stationByCode);
+          }
+        }
+        return;
+      }
     }
 
     if (!opened) return;
@@ -1339,6 +2345,7 @@ export function createUI() {
 
   listen(window, 'andromeda:navigation-change', () => {
     if (opened) refreshLive();
+    scienceConsole.refresh();
   });
 
   listen(window, 'andromeda:game-store-ready', event => {
@@ -1346,7 +2353,6 @@ export function createUI() {
       if (event.detail?.store) connectGameStore(event.detail.store);
       else discoverStore();
     } catch (error) {
-      panelFailure('engineering', error);
       panelFailure('cargo', error);
     }
   });
@@ -1436,6 +2442,12 @@ export function createUI() {
       for (const observer of observers) observer.disconnect();
       for (const off of disposers) off();
 
+      consoleDock.dispose();
+      engineeringConsole.dispose();
+      tacticalConsole.dispose();
+      scienceConsole.dispose();
+      connOverlays.dispose();
+
       for (const url of downloadURLs) URL.revokeObjectURL(url);
       downloadURLs.clear();
 
@@ -1451,6 +2463,8 @@ export function createUI() {
     }
   };
 
+  renderVisualSettings();
+  renderTtsSettings();
   refreshLive();
   syncUnread();
   return instance;

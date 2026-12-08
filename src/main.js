@@ -22,8 +22,12 @@ import {
   initializeShipSystems,
   updateShipSystems,
   getShipStore,
-  setShipEnvironment
+  setShipEnvironment,
+  connectCrewRepairRoster
 } from './ship.js';
+import { resolveRepairAssignment } from './crew.js';
+import { getSystemFaction } from './andromedaData.js';
+import { markRaceContacted } from './diplomacy.js';
 import {
   configureExpeditionSaveLoad,
   getExpeditionSaveLoadStatus
@@ -39,6 +43,8 @@ import {
   SOLAR_EDITOR_VERSION
 } from './solarSystemEditor.js';
 import { systemExtent } from './solarSystemGenerator.js';
+import { CONSOLE_SFX, unlockConsoleAudio } from './consoles/lcarsHost.js';
+import { onProceduralVisualSettingsChanged } from './proceduralVisualSettings.js';
 
 /**
  * Runtime scheduler - expedition save/load + solar systems.
@@ -201,6 +207,7 @@ let systemToolbar = null;
 let systemToolbarStyle = null;
 let removePlanetPicking = null;
 let unsubscribeShipStore = null;
+let unsubscribeVisualSettings = null;
 
 const radarPoint = new THREE.Vector3();
 const planetRaycaster = new THREE.Raycaster();
@@ -229,8 +236,34 @@ function managementOpen() {
     || document.querySelector('#ship-management')?.hidden === false;
 }
 
-function isEditingControl(target) {
+let removeTargetContextMenu = null;
+
+function deepestActiveElement(rootDoc = document) {
+  let active = rootDoc?.activeElement ?? null;
+  while (active?.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+  return active;
+}
+
+function isEditingControl(target, event = null) {
+  const path = typeof event?.composedPath === 'function' ? event.composedPath() : [];
+  for (const node of path) {
+    if (node instanceof Element && (node.matches('input, textarea, select') || node.isContentEditable)) {
+      return true;
+    }
+  }
+
+  const deepActive = deepestActiveElement();
+  if (
+    deepActive instanceof Element
+    && (deepActive.matches('input, textarea, select') || deepActive.isContentEditable)
+  ) {
+    return true;
+  }
+
   if (!(target instanceof Element)) return false;
+  if (target.id === 'andromeda-console-dock') return false;
 
   return Boolean(
     target.closest('input, button, textarea, select')
@@ -253,6 +286,9 @@ function preventCanvasContextMenu(event) {
 }
 
 function removeCanvasContextMenuHandler() {
+  removeTargetContextMenu?.();
+  removeTargetContextMenu = null;
+
   if (!contextMenuCanvas) return;
 
   contextMenuCanvas.removeEventListener(
@@ -261,6 +297,151 @@ function removeCanvasContextMenuHandler() {
   );
 
   contextMenuCanvas = null;
+}
+
+const contextRaycaster = new THREE.Raycaster();
+const contextPointer = new THREE.Vector2();
+const contextProjected = new THREE.Vector3();
+
+function visibleInHierarchy(object) {
+  for (let current = object; current; current = current.parent) {
+    if (!current.visible) return false;
+  }
+  return true;
+}
+
+function pickGalaxyDestinationAt(canvas, event) {
+  if (!game?.destinations?.length || !game.camera) return null;
+
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+
+  contextPointer.set(
+    (event.clientX - rect.left) / rect.width * 2 - 1,
+    -(event.clientY - rect.top) / rect.height * 2 + 1
+  );
+
+  const cam = game.camera;
+  cam.updateMatrixWorld(true);
+  for (const d of game.destinations) {
+    d.star?.updateWorldMatrix(true, false);
+  }
+
+  contextRaycaster.setFromCamera(contextPointer, cam);
+  contextRaycaster.near = cam.near;
+  contextRaycaster.far = cam.far;
+
+  const byMesh = new Map(game.destinations.map(d => [d.star, d]));
+  const hits = contextRaycaster.intersectObjects(
+    game.destinations
+      .filter(d => d.star && visibleInHierarchy(d.star))
+      .map(d => d.star),
+    false
+  );
+
+  for (const hit of hits) {
+    contextProjected.copy(hit.point).project(cam);
+    if (
+      contextProjected.z >= -1
+      && contextProjected.z <= 1
+      && contextProjected.x >= -1
+      && contextProjected.x <= 1
+      && contextProjected.y >= -1
+      && contextProjected.y <= 1
+    ) {
+      const dest = byMesh.get(hit.object);
+      if (dest) return dest;
+    }
+  }
+  return null;
+}
+
+function installTargetContextMenu(canvas) {
+  let rightDown = null;
+
+  const onDown = event => {
+    rightDown = event.button === 2
+      ? { id: event.pointerId, x: event.clientX, y: event.clientY }
+      : null;
+  };
+
+  const onUp = event => {
+    const start = rightDown;
+    rightDown = null;
+
+    if (
+      managementOpen()
+      || !start
+      || start.id !== event.pointerId
+      || event.button !== 2
+      || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6
+    ) {
+      return;
+    }
+
+    if (environment === 'solar-system' && activeSystem && solarView) {
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+
+      pointerNDC.set(
+        (event.clientX - rect.left) / rect.width * 2 - 1,
+        -(event.clientY - rect.top) / rect.height * 2 + 1
+      );
+
+      game.camera.updateMatrixWorld(true);
+      planetRaycaster.setFromCamera(pointerNDC, game.camera);
+      planetRaycaster.far = game.camera.far;
+
+      const planetID = solarView.pick(planetRaycaster);
+      if (!planetID) return;
+
+      const planetIndex = activeSystem.planets.findIndex(p => p.id === planetID);
+      const planet = planetIndex >= 0 ? activeSystem.planets[planetIndex] : null;
+      if (!planet) return;
+
+      window.dispatchEvent(new CustomEvent('andromeda:target-context-menu', {
+        detail: {
+          id: planet.id,
+          kind: 'planet',
+          systemID: currentSystemID,
+          planetIndex,
+          name: planet.name,
+          subtitle: `${planet.type || 'Planet'} · ${currentSystemID}`,
+          canEnter: false,
+          clientX: event.clientX,
+          clientY: event.clientY
+        }
+      }));
+      return;
+    }
+
+    if (environment === 'galaxy') {
+      const dest = pickGalaxyDestinationAt(canvas, event);
+      if (!dest) return;
+
+      const canEnter = Boolean(navigation?.canEnter?.(dest.id));
+      window.dispatchEvent(new CustomEvent('andromeda:target-context-menu', {
+        detail: {
+          id: dest.id,
+          kind: 'star',
+          systemID: dest.id,
+          name: dest.id,
+          subtitle: canEnter ? 'Star system · In entry range' : 'Star system',
+          canEnter,
+          clientX: event.clientX,
+          clientY: event.clientY
+        }
+      }));
+    }
+  };
+
+  canvas.addEventListener('pointerdown', onDown);
+  canvas.addEventListener('pointerup', onUp);
+
+  return () => {
+    canvas.removeEventListener('pointerdown', onDown);
+    canvas.removeEventListener('pointerup', onUp);
+  };
 }
 
 // ----- solar systems -------------------------------------------------------
@@ -428,7 +609,9 @@ function navigateToPlanet(id) {
   if (systemCourse?.mode === 'orbit') endOrbitPresentation();
 
   systemCourse = { planetID: id, mode: 'approach', orbit: null };
-  showToast(`Course set: ${planet.name}.`);
+  unlockConsoleAudio();
+  CONSOLE_SFX.select();
+  showToast(`Course set: ${planet.name} (Impulse).`);
 
   return true;
 }
@@ -727,6 +910,25 @@ function enterSolarSystem(request) {
     environment = 'solar-system';
     systemToolbar.hidden = false;
     announceEnvironment();
+    unlockConsoleAudio();
+    CONSOLE_SFX.warp();
+
+    const faction = getSystemFaction(id);
+    if (faction) {
+      markRaceContacted(faction.id);
+      window.dispatchEvent(new CustomEvent('andromeda:incoming-hail', {
+        detail: {
+          active: true,
+          systemID: id,
+          from: faction.name,
+          leader: faction.leader
+        }
+      }));
+    } else {
+      window.dispatchEvent(new CustomEvent('andromeda:incoming-hail', {
+        detail: { active: false }
+      }));
+    }
 
     showToast(
       stored?.ok === false
@@ -802,6 +1004,9 @@ function leaveToGalaxy() {
 
   clearKeys();
   announceEnvironment();
+  window.dispatchEvent(new CustomEvent('andromeda:incoming-hail', {
+    detail: { active: false }
+  }));
 }
 
 function closeEditorForced() {
@@ -823,6 +1028,8 @@ function exitSolarSystem() {
   const id = currentSystemID;
   leaveToGalaxy();
   syncManagedEnvironment();
+  unlockConsoleAudio();
+  CONSOLE_SFX.warp();
   showToast(`Left ${id}. Click the star again to re-enter.`);
 
   return true;
@@ -982,6 +1189,9 @@ function cleanupSolarSystems() {
 
   if (typeof unsubscribeShipStore === 'function') unsubscribeShipStore();
   unsubscribeShipStore = null;
+
+  if (typeof unsubscribeVisualSettings === 'function') unsubscribeVisualSettings();
+  unsubscribeVisualSettings = null;
 
   solarEditor?.dispose();
   solarEditor = null;
@@ -1215,8 +1425,8 @@ window.addEventListener('keydown', event => {
   }
 
   if (
-    isEditingControl(document.activeElement)
-    || isEditingControl(event.target)
+    isEditingControl(document.activeElement, event)
+    || isEditingControl(event.target, event)
   ) {
     return;
   }
@@ -1310,12 +1520,19 @@ try {
     'contextmenu',
     preventCanvasContextMenu
   );
+  removeTargetContextMenu = installTargetContextMenu(contextMenuCanvas);
+
+  window.addEventListener('andromeda:navigate-planet', event => {
+    const id = event.detail?.planetID;
+    if (id) navigateToPlanet(id);
+  });
 
   // Establish transforms without advancing gameplay.
   game.frame(elapsed, 0);
 
   // This remains the sole managed initialization path.
   initializeShipSystems();
+  connectCrewRepairRoster(resolveRepairAssignment);
 
   const shipStore = getShipStore();
 
@@ -1337,6 +1554,12 @@ try {
 
   solarView = createSolarSystemView({ parent: game.scene });
 
+  unsubscribeVisualSettings = onProceduralVisualSettingsChanged(() => {
+    if (environment === 'solar-system' && activeSystem) {
+      solarView?.refreshVisuals();
+    }
+  });
+
   solarEditor = createSolarSystemEditor({
     store: solarStore,
     view: solarView,
@@ -1348,7 +1571,16 @@ try {
   removePlanetPicking = installPlanetPicking(game.renderer.domElement);
 
   // After any store restore, make the managed environment match reality.
+  let lastKnownHull = shipStore.getState()?.shipSystems?.hull ?? 100;
   unsubscribeShipStore = shipStore.subscribe(change => {
+    const nextHull = shipStore.getState()?.shipSystems?.hull;
+    if (typeof nextHull === 'number') {
+      if (lastKnownHull > 0 && nextHull <= 0 && change?.kind !== 'restore') {
+        unlockConsoleAudio();
+        CONSOLE_SFX.shipExplosion();
+      }
+      lastKnownHull = nextHull;
+    }
     if (change?.kind === 'restore') setTimeout(syncManagedEnvironment, 0);
   });
 
@@ -1377,6 +1609,13 @@ try {
     }),
     navigation: navigation.expedition
   });
+
+  window.__andromedaCaptureGalaxyMap = options => game.captureGalaxyMap?.(options) ?? null;
+
+  window.dispatchEvent(new CustomEvent(
+    'andromeda:scene-ready',
+    { detail: { captureGalaxyMap: window.__andromedaCaptureGalaxyMap } }
+  ));
 
   // ui.js registers listeners before dynamically importing this module.
   window.dispatchEvent(new CustomEvent(
@@ -1435,7 +1674,7 @@ try {
         frameDt = dt;
       }
 
-      if (environment === 'solar-system') solarView.update(frameDt);
+      if (environment === 'solar-system') solarView.update(frameDt, game.camera);
 
       game.frame(elapsed, frameDt);
       navigation.frame();
@@ -1457,10 +1696,9 @@ try {
   });
 
   showToast(
-    'Andromeda online - click a destination to navigate - '
-    + 'click a star next to your ship to enter its solar system - '
-    + 'WASD cancels course - Esc opens management - '
-    + 'expedition Save/Load available in Settings.'
+    'STAR TREK : ANDROMEDA online - click a star to navigate - '
+    + 'right-click stars/planets for options - '
+    + '1/Esc Command · 2 Eng · 3 Tac · 4 Sci.'
   );
 } catch (cause) {
   loopFailed = true;

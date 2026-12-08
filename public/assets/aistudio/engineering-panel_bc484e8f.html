@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Engineering Station - Andromeda</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;background:#000;color:#ece6c1;font:14px/1.4 Arial,sans-serif}
+#stage{width:100%;overflow:hidden}
+#board{position:relative;background:#000;transform-origin:0 0;overflow:hidden;user-select:none}
+.part{position:absolute;transform-origin:center}
+.art{width:100%;height:100%;position:absolute;inset:0}
+.art svg{width:100%;height:100%;display:block}
+.caption{position:absolute;inset:0;display:flex;align-items:center;justify-content:flex-end;padding:6px 10px;white-space:pre-wrap;overflow:hidden;line-height:1.15;pointer-events:none;font-family:'Arial Narrow',Arial,sans-serif}
+.btn{cursor:pointer}
+.btn:hover .art svg *{filter:brightness(1.15)}
+.btn:active .art svg *{filter:brightness(.8)}
+.part.active .art svg *{fill:#eec331}
+.part.offline .art svg *{fill:#8a8a8a}
+.part.locked .art svg *{fill:#b85050}
+.part.busy .art svg *{fill:#ffcc66;animation:pulse .5s infinite alternate}
+@keyframes pulse{from{opacity:.55}to{opacity:1}}
+.readout-live{font-family:'Courier New',monospace}
+#engine-wrap{position:absolute;background:#000;overflow:hidden;border-radius:4px}
+#engine-wrap canvas{width:100%;height:100%;display:block}
+#engine-tag{position:absolute;left:6px;right:6px;bottom:4px;font:bold 11px 'Arial Narrow',Arial,sans-serif;letter-spacing:1px;color:#ffcc66;text-shadow:0 0 4px #000;display:flex;justify-content:space-between;pointer-events:none}
+#sensor{position:absolute;color:#000}
+.sp-title{height:26px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;padding:0 12px;font:bold 10px 'Arial Narrow',Arial,sans-serif;letter-spacing:.3px}
+.sp-title .c{font-size:15px;letter-spacing:2px;text-align:center;white-space:nowrap}
+.sp-title .sp-ship{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sp-title .sp-mats{text-align:right;white-space:nowrap}
+.sp-body{position:absolute;left:8px;right:8px;top:28px;bottom:8px;background:#000;border-radius:6px;display:grid;grid-template-columns:292px 1fr;gap:8px;padding:6px;color:#ddd;font:12px/1.25 Arial,sans-serif}
+.sp-list{overflow-y:auto;scrollbar-width:thin;scrollbar-color:#666 #111;padding-right:4px}
+.grp{font:bold 11px 'Arial Narrow',Arial,sans-serif;letter-spacing:2px;color:#ffcc66;margin:6px 0 2px;border-bottom:1px solid #444}
+.grp:first-child{margin-top:0}
+.row{display:grid;grid-template-columns:1fr 70px 38px;gap:6px;align-items:center;height:22px;padding:0 6px;border-left:4px solid transparent;cursor:pointer;border-radius:0 8px 8px 0}
+.row:hover{background:#1b1b1b}
+.row.sel{background:#2a2410;border-left-color:#eec331}
+.row .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar{height:8px;background:#222;border-radius:4px;overflow:hidden}
+.bar i{display:block;height:100%}
+.pct{text-align:right;font-variant-numeric:tabular-nums}
+.sp-detail{display:flex;flex-direction:column;min-width:0;min-height:0}
+.tabs{display:flex;gap:6px;height:22px;margin-bottom:6px;align-items:center}
+.tab{padding:2px 14px;border-radius:11px;background:#555;color:#000;font:bold 11px 'Arial Narrow',Arial,sans-serif;letter-spacing:1px;cursor:pointer}
+.tab.on{background:#eec331}
+.tabs .sys{margin-left:auto;font:bold 13px 'Arial Narrow',Arial,sans-serif;letter-spacing:1px;color:#a0c0de}
+.cols{flex:1;display:grid;gap:8px;min-height:0}
+.cols.drive{grid-template-columns:216px 196px 1fr}
+.cols.plain{grid-template-columns:230px 1fr}
+.cols.tune{grid-template-columns:1fr 1fr 250px}
+.col{min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#666 #111}
+.kv{display:flex;justify-content:space-between;gap:6px;padding:0;line-height:1.2;font-size:11.5px}
+.kv b{color:#a0c0de;font-weight:normal;text-align:right}
+.kv span{color:#aaa}
+.sub{display:grid;grid-template-columns:1fr 54px 32px;gap:5px;align-items:center;height:22px}
+.sub .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px}
+.btns{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}
+.lc{border:0;border-radius:10px;padding:3px 10px;background:#cccccc;color:#000;font:bold 11px 'Arial Narrow',Arial,sans-serif;letter-spacing:1px;cursor:pointer}
+.lc:hover{background:#eec331}.lc:disabled{background:#444;color:#888;cursor:default}
+.lc.red{background:#b85050}.lc.red:hover{background:#e06060}
+.code{width:100%;margin-top:6px;background:#111;border:1px solid #666;color:#ffcc66;border-radius:6px;padding:3px 6px;font:12px 'Courier New',monospace;text-transform:uppercase}
+.msg{margin-top:5px;color:#ffcc66;font-size:11px;min-height:14px}
+.msg.bad{color:#ff7777}
+.tcanvas{width:100%;height:100%;display:block;background:#000;border-radius:4px}
+.cwrap{position:relative;min-height:0}
+.slide{display:grid;grid-template-columns:1fr auto;gap:0 6px;margin-bottom:5px;font-size:10.5px}
+.slide input{grid-column:1/3;width:100%;height:12px;margin:1px 0 0;accent-color:#eec331}
+.slide b{color:#fff;font-weight:normal;font-variant-numeric:tabular-nums}
+.rep{display:grid;grid-template-columns:1fr 70px 48px;gap:6px;align-items:center;min-height:22px;border-bottom:1px solid #222}
+.rep.hd{color:#ffcc66;font-weight:bold;font-size:11px;letter-spacing:1px}
+.prog{height:10px;background:#222;border-radius:5px;overflow:hidden;margin:8px 0}
+.prog i{display:block;height:100%;background:#eec331;width:0}
+#dev{display:flex;gap:8px;flex-wrap:wrap;padding:10px 14px;font:12px Arial}
+#dev button{background:#222;color:#ddd;border:1px solid #555;border-radius:6px;padding:6px 10px;cursor:pointer}
+#dev span{color:#777;align-self:center}
+</style></head>
+<body>
+<div id="stage"><div id="board"></div></div>
+<div id="dev"><span>DEV TOOLS (remove or add ?dev=0):</span>
+<button data-dev="damage">Damage random system</button>
+<button data-dev="engines">Damage all drives</button>
+<button data-dev="mats">+50 repair materials</button>
+<button data-dev="reset">Reset everything</button></div>
+<script>
+const LAYOUT={"canvas": {"width": 1920, "height": 280, "background": "#000000"}, "elements": [{"id": "part-43f19b6e-22fb-4e2b-8f51-361528a3c3ca", "type": "frame", "label": "RIGHT PANEL FRAME", "x": 1440, "y": 10, "width": 480, "height": 330, "angle": 0, "flipX": false, "flipY": true, "readable": true, "text": "", "fontSize": 18, "align": "end", "colors": {"fill": "#999999", "accent": "#555555", "secondary": "#cccccc", "text": "#000000", "background": "#000000", "border": "#999999"}, "value": 50, "target": {"x": 50, "y": 50}}, {"id": "part-9b014233-5148-4e15-b294-cd04fe3e3ee3", "type": "frame", "label": "LEFT PANEL FRAME", "x": 0, "y": 10, "width": 480, "height": 330, "angle": 0, "flipX": true, "flipY": true, "readable": true, "text": "", "fontSize": 18, "align": "end", "colors": {"fill": "#999999", "accent": "#555555", "secondary": "#cccccc", "text": "#000000", "background": "#000000", "border": "#999999"}, "value": 50, "target": {"x": 50, "y": 50}}, {"id": "part-8421752f-d23c-4d61-9a96-401f1887a652", "type": "subheader", "label": "ENGINEERING PANEL HEADER", "x": 475, "y": 10, "width": 965, "height": 30, "angle": 0, "flipX": false, "flipY": false, "readable": true, "text": "ENGINEERING STATION", "fontSize": 15, "align": "center", "colors": {"fill": "#999999", "accent": "#555555", "secondary": "#cccccc", "text": "#000000", "background": "#000000", "border": "#999999"}, "value": 50, "target": {"x": 50, "y": 50}}, {"id": "part-09550362-072e-4985-91fb-91d40d84ff5a", "type": "scanner", "label": "LIVE ENGINE ANIMATION WINDOW - Quantum Trajectory Core, Warp Core, Impulse Engine", "x": 1270, "y": 35, "width": 250, "height": 255, "angle": 270, "flipX": false, "flipY": true, "readable": true, "text": "ENGINE", "fontSize": 18, "align": "end", "colors": {"fill": "#999999", "accent": "#555555", "secondary": "#cccccc", "text": "#cccccc", "background": "#000000", "border": "#999999"}, "value": 50, "target": {"x": 50, "y": 50}}, {"id": "part-c77d493d-3ef8-44a9-b173-4d888d8b045a", "type": "subheader", "label": "SENSOR SCAN INFORMATION PANEL", "x": 260, "y": 40, "width": 1010, "height": 240, "angle": 0, "flipX": false, "flipY": false, "readable": true, "text": "SENSOR SCAN TARGET INFORMATION", "fontSize": 15, "align": "center", "colors": {"fill": "#cccccc", "accent": "#555555", "secondary": "#cccccc", "text": "#000000", "background": "#000000", "border": "#999999"}, "value": 50, "target": {"x": 50, "y": 50}}, {"id": "part-2c5acc8e-bf8a-480b-bbc4-c15d7fc26871", "type": "readout", "label": "NUMBER READOUT 1", "x": 1795, "y": 65, "width": 60, "height": 190, "angle": 0, "flipX": false, "flipY": false, "readable": true, "text": "11023   501   8702\n11402   528   8593\n11781   555   8484", "fontSize": 18, "align": "end", "colors": {"fill": "#cccccc", "accent": "#555555", "secondary": "#cccccc", "text": "#cccccc", "background": "#000000", "border": "#999999"}, "value": 50, "target": {"x": 50, "y": 50}}, {"id": "part-6b72ab9a-2ce6-4113-9bda-45cae8cdcaab", "type": "subheader", "label": "WARP DRIVE BUTTON - Show the live Animation for the Warp Drive", "x": 1535, "y": 140, "width": 250, "height": 45, "angle": 0, "flipX": false, "flipY": false, "readable": true, "text": "WARP DRIVE", "fontSize": 15, "align": "center", "colors": {"fill": "#cccccc", "accent": "#555555", "secondary": "#cccccc", "text": "#000000", "background": "#000000", "border": "#999999"}, "value": 50, "target": {"x": 50, "y": 50}}, {"id": "part-a056c60c-c212-4db2-93fc-338cca33b5c1", "type": "subheader", "label": "IMPULSE DRIVE BUTTON - Show the live Animation for the Impulse Drive", "x": 1535, "y": 200, "width": 250, "height": 45, "angle": 0, "flipX": false, "flipY": false, "readable": true, "text": "IMPULSE DRIVE", "fontSize": 15, "align": "center", "colors": {"fill": "#cccccc", "accent": "#555555", "secondary": "#cccccc", "text": "#000000", "background": "#000000", "border": "#999999"}, "value": 50, "target": {"x": 50, "y": 50}}, {"id": "part-323de14c-ee46-413b-a348-747afb33ddb5", "type": "subheader", "label": "QUANTUM TRAJECTORY DRIVE BUTTON - Show the live Animation for the Quantum Trajectory Drive (copy) (copy) (copy) (copy)", "x": 1535, "y": 80, "width": 250, "height": 45, "angle": 0, "flipX": false, "flipY": false, "readable": true, "text": "QUANTUM TRAJECTORY DRIVE", "fontSize": 15, "align": "center", "colors": {"fill": "#cccccc", "accent": "#555555", "secondary": "#cccccc", "text": "#000000", "background": "#000000", "border": "#999999"}, "value": 50, "target": {"x": 50, "y": 50}}, {"id": "part-448fc7ce-66d8-4943-9188-713aaf3d9988", "type": "header", "label": "SCROLL UP BUTTON", "x": 130, "y": 50, "width": 120, "height": 40, "angle": 0, "flipX": false, "flipY": false, "readable": true, "text": "UP", "fontSize": 15, "align": "center", "colors": {"fill": "#cccccc", "accent": "#555555", "secondary": "#cccccc", "text": "#000000", "background": "#000000", "border": "#999999"}, "value": 50, "target": {"x": 50, "y": 50}}, {"id": "part-fbfc148e-7797-4e6d-9c2b-7ab34c9c9165", "type": "readout", "label": "NUMBER READOUT 2", "x": 50, "y": 70, "width": 60, "height": 190, "angle": 0, "flipX": false, "flipY": false, "readable": true, "text": "11023   501   8702\n11402   528   8593\n11781   555   8484", "fontSize": 18, "align": "end", "colors": {"fill": "#cccccc", "accent": "#555555", "secondary": "#cccccc", "text": "#cccccc", "background": "#000000", "border": "#999999"}, "value": 50, "target": {"x": 50, "y": 50}}, {"id": "part-50f88136-f375-455c-bfc3-8a443da0aba3", "type": "header", "label": "DIAGNOSTIC SYSTEM SCAN BUTTON -  Scans all ships systems and report on damaged systems.", "x": 130, "y": 100, "width": 115, "height": 125, "angle": 0, "flipX": false, "flipY": false, "readable": true, "text": "DIAGNOSTIC SCAN", "fontSize": 15, "align": "center", "colors": {"fill": "#555555", "accent": "#555555", "secondary": "#cccccc", "text": "#000000", "background": "#000000", "border": "#999999"}, "value": 50, "target": {"x": 50, "y": 50}}, {"id": "part-dafcfc16-3f79-4077-82c5-07e2bda0fc1b", "type": "header", "label": "SCROLL DOWN BUTTON", "x": 130, "y": 235, "width": 120, "height": 40, "angle": 0, "flipX": false, "flipY": false, "readable": true, "text": "DOWN", "fontSize": 15, "align": "center", "colors": {"fill": "#cccccc", "accent": "#555555", "secondary": "#cccccc", "text": "#000000", "background": "#000000", "border": "#999999"}, "value": 50, "target": {"x": 50, "y": 50}}]};
+const artwork=function artwork(i){const c=i.colors,t=i.type;let a='',r=(x,y,w,h,fill,rx=0)=>`<rect x="${x}" y="${y}" width="${Math.max(0,w)}" height="${Math.max(0,h)}" rx="${rx}" fill="${fill}"/>`;
+if(t==='scanner'){let x=20+i.target.x*2.4,y=25+i.target.y*1.5;a=r(0,0,280,200,c.background)+`<path d="M0 0H${x-15}V20H0ZM${x+15} 0H280V200H0V185H265V20H${x+15}Z" fill="${c.fill}"/>`;for(let n=0;n<18;n++)a+=`<circle cx="${20+n*67%240}" cy="${25+n*41%145}" r="${n%3+1}" fill="${n%2?c.accent:c.secondary}"/>`;a+=`<path d="M${x} 0V${y}H35M${x} ${y}H245" fill="none" stroke="${c.accent}" stroke-width="8"/>`+r(x-19,y-19,38,38,'none')+`<rect x="${x-19}" y="${y-19}" width="38" height="38" fill="none" stroke="${c.border}" stroke-width="3"/>`;return `<svg viewBox="0 0 280 200" preserveAspectRatio="none">${a}</svg>`;}
+if(t==='joystick'){a=`<circle cx="100" cy="100" r="98" fill="${c.secondary}"/><path d="M80 35H120V80H165V120H120V165H80V120H35V80H80Z" fill="${c.fill}" stroke="${c.background}" stroke-width="4"/>`;[[80,0],[165,80],[80,165],[0,80]].forEach(([x,y],n)=>a+=r(x,y,35,35,n%2?c.accent:c.fill));return `<svg viewBox="0 0 200 200">${a}</svg>`;}
+if(t==='slider'||t==='horizontal-slider'){for(let n=0;n<10;n++)a+=r(0,n*20,60,15,n<10-Math.round(i.value/10)?c.border:c.fill,n===0||n===9?6:0);return `<svg viewBox="${t==='slider'?'0 0 60 200':'0 0 200 60'}" preserveAspectRatio="none"><g transform="${t==='slider'?'':'translate(0 60) rotate(-90)'}">${a}</g></svg>`;}
+if(t==='elbow-left'||t==='elbow-right'){a=`<path d="M0 0H135Q200 0 200 65V200H150V70Q150 45 125 45H0Z" fill="${c.fill}"/>`;return `<svg viewBox="0 0 200 200" preserveAspectRatio="none"><g transform="${t==='elbow-right'?'translate(200 0) scale(-1 1)':''}">${a}</g></svg>`;}
+if(t==='frame')return `<svg viewBox="0 0 200 100" preserveAspectRatio="none"><path d="M0 0H200V60Q200 100 160 100H0Z M25 8V90H155Q190 90 190 60V8Z" fill="${c.fill}" fill-rule="evenodd"/></svg>`;
+if(t==='textblock')return `<svg viewBox="0 0 200 200" preserveAspectRatio="none">${r(0,0,200,200,c.background)}<path d="M0 5H5V20H200V30H130V25H0ZM0 175H130V170H200V200H0V190H180V180H0Z" fill="${c.fill}"/></svg>`;
+if(t==='readout'||t==='label')return `<svg>${r(0,0,i.width,i.height,c.background)}</svg>`;
+let left=/left/.test(t),right=/right/.test(t),pill=/pill/.test(t),cap=/cap/.test(t),tab=/tab/.test(t),titled=/titled/.test(t);let end=left?180:20,start=left?20:0;
+if(t==='header')a=`<path d="M25 0H200V100H25Q0 100 0 75V25Q0 0 25 0Z" fill="${c.fill}"/>`;
+else if(t==='panel')a=r(0,0,200,100,c.fill,15);
+else if(tab||titled){a=r(left?35:0,0,165,100,c.fill,tab?0:12)+r(left?0:175,0,25,100,c.accent,12);}
+else if(cap){let tiny=t.startsWith('tiny'),body=tiny?35:150;a=r(left?40:0,0,body,100,c.fill)+r(left?0:160,0,30,100,c.accent,15);if(t==='cap-left'||t==='cap-right')a=r(left?0:160,0,40,100,c.fill,20);}
+else if(pill&&t.includes('rect-'))a=r(left?0:30,0,170,100,c.fill,40)+r(left?180:0,0,20,100,c.accent);
+else if(t==='pill')a=r(0,0,200,100,c.fill,50);
+else if(pill)a=`<path d="${left?'M50 0H200V100H50Q0 100 0 50Q0 0 50 0Z':'M0 0H150Q200 0 200 50Q200 100 150 100H0Z'}" fill="${c.fill}"/>`;
+else a=r(0,0,200,100,c.fill);
+return `<svg viewBox="0 0 200 100" preserveAspectRatio="none">${a}</svg>`;};
+
+/* ================= SHIP DATA (edit here or feed from the game store) ================= */
+const SHIP={name:'U.S.S. Causality',klass:'Intrepid-class variant',decks:'4\u00BD',lengthM:120,crew:50,
+  commandCode:'ALPHA8978',maxWarp:7,boostWarp:9.995,minWarp:1,minImpulse:0.25,qtdRangeLY:100,engineFloor:15};
+const GROUPS=['PROPULSION','POWER','DEFENSE','SUPPORT','SENSORS & COMPUTING'];
+const SYS_DEF=[
+ {id:'warp',name:'Warp Core',group:0,drive:true,rate:.5,desc:'Matter / antimatter reaction core feeding the warp nacelles.',subs:['Reaction chamber','Dilithium matrix','Plasma injectors','Nacelle coils','Field regulators']},
+ {id:'impulse',name:'Impulse Drive',group:0,drive:true,rate:.5,desc:'Fusion-powered sublight engines.',subs:['Fusion reactor','Accelerator coils','Vector thrusters','Driver coil']},
+ {id:'qtd',name:'Quantum Trajectory Drive',group:0,drive:true,rate:.5,desc:'Experimental quantum jump drive. Locked out by command code.',subs:['Quantum field generator','Trajectory computer','Containment sphere','Field emitters']},
+ {id:'eps',name:'EPS Power Grid',group:1,rate:.3,desc:'Electro-plasma system distributing power.',subs:['Primary conduits','Secondary conduits','Power taps','Relay nodes']},
+ {id:'fusion',name:'Fusion Reactors',group:1,rate:.3,desc:'Auxiliary fusion power plants.',subs:['Reactor 1','Reactor 2','Deuterium injectors']},
+ {id:'shields',name:'Deflector Shields',group:2,rate:.4,desc:'Ship-wide shield grid.',subs:['Forward emitters','Aft emitters','Port emitters','Starboard emitters','Shield generator']},
+ {id:'phasers',name:'Phaser Arrays',group:2,rate:.4,desc:'Directed-energy weapon strips.',subs:['Dorsal arrays','Ventral arrays','Forward arrays','Power couplers']},
+ {id:'torps',name:'Torpedo Launchers',group:2,rate:.4,desc:'Photon torpedo launchers and magazines.',subs:['Forward launcher 1','Forward launcher 2','Aft launcher','Magazine feed']},
+ {id:'life',name:'Life Support',group:3,rate:.3,desc:'Atmosphere, temperature and gravity.',subs:['Atmospheric processors','Gravity plating','Thermal regulation']},
+ {id:'repl',name:'Replicators',group:3,rate:.3,desc:'Food and clothing replication. Uses power and organic matter.',subs:['Pattern buffers','Matter reservoirs','Output ports']},
+ {id:'trans',name:'Transporters',group:3,rate:.3,desc:'Personnel and cargo transporters.',subs:['Pattern buffer','Emitter array','Biofilter']},
+ {id:'dampers',name:'Inertial Dampers',group:3,rate:.3,desc:'Cancel acceleration forces on the crew.',subs:['Field generators','Control unit']},
+ {id:'hull',name:'Structural Integrity',group:3,rate:.3,desc:'Structural integrity field and hull plating.',subs:['SIF generators','Hull plating','Bulkheads']},
+ {id:'sensors',name:'Sensor Arrays',group:4,rate:.3,desc:'Long and short range sensors.',subs:['Long-range array','Short-range array','Lateral sensors']},
+ {id:'deflector',name:'Navigational Deflector',group:4,rate:.3,desc:'Clears debris ahead of the ship.',subs:['Dish emitter','Particle beam','Control unit']},
+ {id:'comp',name:'Computer Core',group:4,rate:.3,desc:'Main computer and communications.',subs:['Processing cores','Memory banks','Subspace transceiver']}
+];
+const CORE_DEFAULTS={
+ warp:{speed:1.0,size:125,round:.34,blur:1,layers:10,opacity:.88},
+ qtd:{speed:1.0,size:140,round:.35,blur:1,layers:10,opacity:.88},
+ impulse:{speed:1.0,size:130,round:.18,blur:1,layers:8,opacity:.88}};
+const TUNE_KEY='andromeda.engineering.tuning.v1';
+
+/* ================= STATE ================= */
+function freshState(){
+  return {mats:150,selected:'warp',tab:'status',sel:'warp',
+    systems:SYS_DEF.map(d=>({...d,subs:d.subs.map(n=>({n,h:100}))})),
+    drives:{warp:{online:true},impulse:{online:true},qtd:{online:false,locked:true}},
+    diag:{running:false,idx:0,report:null,scanned:new Set()},msg:'',msgBad:false,codeMsg:''};
+}
+let S=freshState();
+let tune=JSON.parse(JSON.stringify(CORE_DEFAULTS));
+try{const sv=JSON.parse(localStorage.getItem(TUNE_KEY)||'null');if(sv)for(const k in tune)Object.assign(tune[k],sv[k]||{});}catch{}
+const saveTune=()=>{try{localStorage.setItem(TUNE_KEY,JSON.stringify(tune));}catch{}};
+const listeners=[];const emit=(type,data)=>listeners.forEach(f=>{try{f(type,data)}catch(e){console.error(e)}});
+
+/* ================= RULES ================= */
+const sysById=id=>S.systems.find(s=>s.id===id);
+const health=s=>Math.round(s.subs.reduce((a,b)=>a+b.h,0)/s.subs.length);
+const missing=s=>s.subs.reduce((a,b)=>a+(100-b.h),0);
+const repairCost=s=>Math.ceil(missing(s)*s.rate);
+function statusOf(s){
+  if(s.drive){const d=S.drives[s.id];if(d.locked)return{t:'LOCKED OUT',c:'#cc6666'};if(!d.online)return{t:'OFFLINE',c:'#8a8a8a'};}
+  const h=health(s);
+  if(h>=90)return{t:'OPERATIONAL',c:'#99ccff'};
+  if(h>=60)return{t:'DEGRADED',c:'#ffcc66'};
+  if(h>=30)return{t:'DAMAGED',c:'#ff9966'};
+  if(h>0)return{t:'CRITICAL',c:'#ff5555'};
+  return{t:'DISABLED',c:'#8a8a8a'};
+}
+const hcol=h=>h>=90?'#99ccff':h>=60?'#ffcc66':h>=30?'#ff9966':'#ff5555';
+function power(id){const s=sysById(id),d=S.drives[id];if(!d.online||d.locked)return 0;return health(s);}
+const maxWarp=()=>{const p=power('warp');return p?SHIP.minWarp+(SHIP.maxWarp-SHIP.minWarp)*p/100:0;};
+const maxImpulse=()=>{const p=power('impulse');return p?SHIP.minImpulse+(1-SHIP.minImpulse)*p/100:0;};
+function damageSub(sub,amount,floor){sub.h=Math.max(floor,Math.round(sub.h-amount));}
+function applyDamage(id,amount,subIndex){
+  const s=sysById(id);if(!s)return;
+  const floor=s.drive?SHIP.engineFloor:0;
+  const sub=s.subs[subIndex??Math.floor(Math.random()*s.subs.length)];
+  damageSub(sub,amount,floor);emit('damage',{id,health:health(s)});
+}
+function repairSystem(id){
+  const s=sysById(id);const cost=repairCost(s);
+  if(cost===0)return setMsg('Nothing to repair.');
+  if(cost>S.mats)return setMsg('Insufficient repair materials ('+cost+' needed, '+S.mats+' available).',true);
+  S.mats-=cost;s.subs.forEach(b=>b.h=100);emit('repair',{id,cost});
+  if(S.diag.report)S.diag.report=buildReport();
+  setMsg(s.name+' repaired for '+cost+' repair materials.');
+}
+function repairAll(){
+  const r=buildReport();if(!r.rows.length)return setMsg('No damage to repair.');
+  if(r.total>S.mats)return setMsg('Insufficient repair materials ('+r.total+' needed, '+S.mats+' available).',true);
+  S.mats-=r.total;S.systems.forEach(s=>s.subs.forEach(b=>b.h=100));emit('repair',{id:'all',cost:r.total});
+  S.diag.report=buildReport();setMsg('All systems repaired for '+r.total+' repair materials.');
+}
+function buildReport(){
+  const rows=S.systems.filter(s=>missing(s)>0).map(s=>({s,h:health(s),cost:repairCost(s),worst:s.subs.reduce((a,b)=>b.h<a.h?b:a)}));
+  rows.sort((a,b)=>a.h-b.h);
+  return{rows,total:rows.reduce((a,r)=>a+r.cost,0),ok:S.systems.length-rows.length,count:S.systems.length};
+}
+function setMsg(m,bad){S.msg=m;S.msgBad=!!bad;renderSensor();}
+function toggleDrive(id){
+  const d=S.drives[id];if(d.locked)return;
+  d.online=!d.online;emit('drive',{id,online:d.online});renderSensor();refreshButtons();
+}
+function tryCode(){
+  const el=document.getElementById('codeIn');const v=(el.value||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  if(v===SHIP.commandCode){S.drives.qtd.locked=false;S.drives.qtd.online=true;S.codeMsg='COMMAND CODE ACCEPTED. DRIVE REACTIVATED.';emit('drive',{id:'qtd',online:true,unlocked:true});}
+  else{S.codeMsg='ACCESS DENIED.';S.codeBad=true;emit('codefail',{});}
+  if(!S.drives.qtd.locked)S.codeBad=false;
+  renderSensor();refreshButtons();
+}
+function lockQTD(){S.drives.qtd.locked=true;S.drives.qtd.online=false;S.codeMsg='Quantum trajectory drive locked out.';S.codeBad=false;emit('drive',{id:'qtd',online:false,locked:true});renderSensor();refreshButtons();}
+let diagTimer=null;
+function runDiagnostic(){
+  if(S.diag.running)return;
+  S.diag={running:true,idx:0,report:null,scanned:new Set()};S.msg='';
+  document.querySelector('[data-btn=diag]').classList.add('busy');renderSensor();
+  diagTimer=setInterval(()=>{
+    const s=S.systems[S.diag.idx];if(s)S.diag.scanned.add(s.id);S.diag.idx++;
+    if(S.diag.idx>=S.systems.length){clearInterval(diagTimer);S.diag.running=false;S.diag.report=buildReport();S.tab='report';
+      document.querySelector('[data-btn=diag]').classList.remove('busy');emit('diagnostic',S.diag.report);}
+    renderSensor();
+  },130);
+}
+
+/* ================= SENSOR PANEL (DOM) ================= */
+const $=(s,r=document)=>r.querySelector(s);
+const bar=h=>`<div class="bar"><i style="width:${h}%;background:${hcol(h)}"></i></div>`;
+const SLIDERS=[['speed','ANIMATION SPEED',.1,3,.05,v=>'x'+Number(v).toFixed(2)],['size','WAVE SIZE',40,220,2,v=>v+' px'],['round','ROUNDNESS',.1,1,.02,v=>Number(v).toFixed(2)],['blur','BLUR',0,20,.5,v=>v+' px'],['layers','ACTIVE LAYERS',4,20,1,v=>v],['opacity','LAYER OPACITY',.15,1,.02,v=>Number(v).toFixed(2)]];
+function driveInfo(s){
+  const d=S.drives[s.id],h=health(s),st=statusOf(s);
+  let rows=`<div class="kv"><span>STATUS</span><b style="color:${st.c}">${st.t}</b></div><div class="kv"><span>POWER OUTPUT</span><b>${power(s.id)}%</b></div>`;
+  if(s.id==='warp')rows+=`<div class="kv"><span>MAX WARP</span><b>${maxWarp()?maxWarp().toFixed(1):'--'}</b></div><div class="kv"><span>MIN WARP</span><b>${SHIP.minWarp.toFixed(1)}</b></div><div class="kv"><span>EMERGENCY BOOST</span><b>${SHIP.boostWarp}</b></div>`;
+  if(s.id==='impulse'){const m=maxImpulse();rows+=`<div class="kv"><span>MAX IMPULSE</span><b>${m?Math.round(m*100)+'% ('+(m*4).toFixed(1)+'/4)':'--'}</b></div><div class="kv"><span>MIN IMPULSE</span><b>25% (1/4)</b></div>`;}
+  if(s.id==='qtd')rows+=`<div class="kv"><span>JUMP RANGE</span><b>${d.locked||!d.online?'--':Math.round(SHIP.qtdRangeLY*h/100)+' LY'}</b></div><div class="kv"><span>CAPTAIN LOCKOUT</span><b>${d.locked?'ENGAGED':'RELEASED'}</b></div>`;
+  rows+=`<div class="kv"><span>DAMAGE</span><b>${100-h}%</b></div><div class="kv"><span>REPAIR COST</span><b>${repairCost(s)}</b></div>`;
+  let btns='';
+  if(s.id==='qtd'&&d.locked)btns=`<input id="codeIn" class="code" placeholder="COMMAND CODE" maxlength="16" autocomplete="off"><div class="btns"><button class="lc" data-act="code">ENTER CODE</button></div>`;
+  else{btns=`<div class="btns"><button class="lc ${d.online?'red':''}" data-act="toggle">${d.online?'TAKE OFFLINE':'BRING ONLINE'}</button>`;
+    if(s.id==='qtd')btns+=`<button class="lc red" data-act="lock">LOCK OUT</button>`;
+    btns+=`<button class="lc" data-act="repair" ${repairCost(s)?'':'disabled'}>REPAIR</button></div>`;}
+  if(s.id==='qtd'&&d.locked&&repairCost(s))btns+=`<div class="btns"><button class="lc" data-act="repair">REPAIR</button></div>`;
+  return rows+btns+`<div class="msg ${S.codeBad?'bad':''}">${s.id==='qtd'?S.codeMsg:''}</div>`;
+}
+function subsHTML(s){return s.subs.map(b=>`<div class="sub"><div class="n">${b.n}</div>${bar(b.h)}<div class="pct" style="color:${hcol(b.h)}">${b.h}%</div></div>`).join('');}
+function slidersHTML(id){return SLIDERS.map(([k,l,mn,mx,st,f])=>`<div class="slide"><span>${l}</span><b data-val="${k}">${f(tune[id][k])}</b><input type="range" data-tune="${k}" min="${mn}" max="${mx}" step="${st}" value="${tune[id][k]}"></div>`).join('');}
+function detailHTML(){
+  const s=sysById(S.sel);const isD=s.drive;const st=statusOf(s);
+  if(S.diag.running){return `<div class="tabs"><div class="sys">DIAGNOSTIC IN PROGRESS</div></div><div style="padding:14px">SCANNING: <b style="color:#ffcc66">${S.systems[Math.min(S.diag.idx,S.systems.length-1)].name.toUpperCase()}</b><div class="prog"><i style="width:${Math.round(S.diag.idx/S.systems.length*100)}%"></i></div>${S.diag.idx} / ${S.systems.length} SYSTEMS POLLED</div>`;}
+  if(S.tab==='report'&&S.diag.report){
+    const r=S.diag.report;
+    let h=`<div class="tabs"><div class="tab" data-tab="status">SYSTEM</div><div class="tab on">REPORT</div><div class="sys">${r.ok}/${r.count} OPERATIONAL</div></div><div class="col" style="flex:1">`;
+    if(!r.rows.length)h+=`<div style="padding:10px;color:#99ccff">ALL SYSTEMS OPERATIONAL. NO REPAIRS REQUIRED.</div>`;
+    else{h+=`<div class="rep hd"><div>DAMAGED SYSTEM / WORST SUBSYSTEM</div><div>CONDITION</div><div>COST</div></div>`;
+      h+=r.rows.map(x=>`<div class="rep"><div>${x.s.name} <span style="color:#888">- ${x.worst.n} ${x.worst.h}%</span></div>${bar(x.h)}<div class="pct" style="color:#ffcc66">${x.cost}</div></div>`).join('');
+      h+=`<div class="btns"><button class="lc" data-act="repairall">REPAIR ALL (${r.total} MATERIALS)</button><span style="align-self:center;color:#aaa">AVAILABLE: ${S.mats}</span></div>`;}
+    return h+`<div class="msg ${S.msgBad?'bad':''}">${S.msg}</div></div>`;
+  }
+  const tabs=`<div class="tabs"><div class="tab ${S.tab==='status'?'on':''}" data-tab="status">STATUS</div>${isD?`<div class="tab ${S.tab==='tune'?'on':''}" data-tab="tune">TUNING</div>`:''}${S.diag.report?`<div class="tab" data-tab="report">REPORT</div>`:''}<div class="sys">${s.name.toUpperCase()} - <span style="color:${st.c}">${st.t}</span></div></div>`;
+  const canvas=`<div class="cwrap"><canvas class="tcanvas" id="miniCore"></canvas></div>`;
+  if(isD&&S.tab==='tune'){
+    const half=Math.ceil(SLIDERS.length/2);
+    const sl=slidersHTML(s.id).split('</div><div class="slide">');
+    const all=SLIDERS.map(([k,l,mn,mx,st2,f])=>`<div class="slide"><span>${l}</span><b data-val="${k}">${f(tune[s.id][k])}</b><input type="range" data-tune="${k}" min="${mn}" max="${mx}" step="${st2}" value="${tune[s.id][k]}"></div>`);
+    return tabs+`<div class="cols tune"><div class="col">${all.slice(0,half).join('')}</div><div class="col">${all.slice(half).join('')}<div class="btns"><button class="lc" data-act="resettune">RESET DEFAULTS</button></div></div>${canvas}</div>`;
+  }
+  if(isD)return tabs+`<div class="cols drive"><div class="col">${driveInfo(s)}</div><div class="col">${subsHTML(s)}</div>${canvas}</div>`;
+  const h=health(s);
+  return tabs+`<div class="cols plain"><div class="col"><div class="kv"><span>CONDITION</span><b style="color:${hcol(h)}">${h}%</b></div><div class="kv"><span>DAMAGE</span><b>${100-h}%</b></div><div class="kv"><span>REPAIR COST</span><b>${repairCost(s)}</b></div><div style="margin:6px 0;color:#aaa;font-size:11px">${s.desc}</div><div class="btns"><button class="lc" data-act="repair" ${repairCost(s)?'':'disabled'}>REPAIR</button></div><div class="msg ${S.msgBad?'bad':''}">${S.msg}</div></div><div class="col">${subsHTML(s)}</div></div>`;
+}
+function listHTML(){
+  let h='';GROUPS.forEach((g,gi)=>{h+=`<div class="grp">${g}</div>`;
+    S.systems.filter(s=>s.group===gi).forEach(s=>{const hh=health(s),st=statusOf(s);
+      h+=`<div class="row ${S.sel===s.id?'sel':''}" data-sys="${s.id}"><div class="n" style="color:${st.c==='#99ccff'?'#ddd':st.c}">${s.name}${S.diag.running&&S.diag.scanned.has(s.id)?' \u2713':''}</div>${bar(hh)}<div class="pct" style="color:${hcol(hh)}">${hh}%</div></div>`;});});
+  return h;
+}
+let sensorEl,listScroll=0;
+function renderSensor(){
+  if(!sensorEl)return;
+  const keepCode=$('#codeIn')?$('#codeIn').value:'';const hadFocus=document.activeElement&&document.activeElement.id==='codeIn';
+  const list=$('.sp-list');if(list)listScroll=list.scrollTop;
+  $('.sp-ship').textContent=`${SHIP.klass.toUpperCase()} - ${SHIP.decks} DECKS - ${SHIP.lengthM} M - ${SHIP.crew} CREW`;
+  $('.sp-mats').textContent='REPAIR MATERIALS: '+S.mats;
+  $('.sp-list').innerHTML=listHTML();$('.sp-list').scrollTop=listScroll;
+  $('.sp-detail').innerHTML=detailHTML();
+  const ci=$('#codeIn');if(ci){ci.value=keepCode;if(hadFocus)ci.focus();}
+  refreshButtons();
+}
+function selectSystem(id,keepTab){
+  S.sel=id;if(!keepTab){if(S.tab==='tune'&&!sysById(id).drive)S.tab='status';else if(S.tab==='report')S.tab='status';}
+  if(S.tab==='tune'&&!sysById(id).drive)S.tab='status';
+  const sd=sysById(id);if(sd.drive)S.selected=id;S.msg='';renderSensor();
+}
+function buildSensor(){
+  sensorEl=document.createElement('div');sensorEl.id='sensor';
+  const p=LAYOUT.elements.find(e=>e.label.startsWith('SENSOR SCAN INFORMATION'));
+  Object.assign(sensorEl.style,{left:p.x+'px',top:p.y+'px',width:p.width+'px',height:p.height+'px'});
+  sensorEl.innerHTML=`<div class="sp-title"><span class="sp-ship"></span><span class="c">SENSOR SCAN TARGET INFORMATION</span><span class="sp-mats"></span></div><div class="sp-body"><div class="sp-list"></div><div class="sp-detail"></div></div>`;
+  sensorEl.addEventListener('click',e=>{
+    const r=e.target.closest('[data-sys]');if(r)return selectSystem(r.dataset.sys);
+    const tb=e.target.closest('[data-tab]');if(tb){S.tab=tb.dataset.tab;return renderSensor();}
+    const a=e.target.closest('[data-act]');if(!a)return;const act=a.dataset.act,s=sysById(S.sel);
+    if(act==='toggle')toggleDrive(S.sel);else if(act==='lock')lockQTD();else if(act==='code')tryCode();
+    else if(act==='repair')repairSystem(S.sel);else if(act==='repairall')repairAll();
+    else if(act==='resettune'){Object.assign(tune[S.sel],CORE_DEFAULTS[S.sel]);saveTune();renderSensor();}
+  });
+  sensorEl.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter'&&e.target.id==='codeIn')tryCode();});
+  sensorEl.addEventListener('input',e=>{
+    const k=e.target.dataset.tune;if(!k)return;tune[S.sel][k]=parseFloat(e.target.value);saveTune();
+    const def=SLIDERS.find(x=>x[0]===k);const lab=sensorEl.querySelector('[data-val="'+k+'"]');if(lab)lab.textContent=def[5](tune[S.sel][k]);
+  });
+  return sensorEl;
+}
+
+/* ================= BOARD ================= */
+const board=document.getElementById('board');
+let boardScale=1;
+function renderPart(i){
+  const e=document.createElement('div');e.className='part';e.dataset.id=i.id;e.setAttribute('role','group');e.setAttribute('aria-label',i.label);
+  Object.assign(e.style,{left:i.x+'px',top:i.y+'px',width:i.width+'px',height:i.height+'px',transform:`rotate(${i.angle}deg)`});
+  const art=document.createElement('div');art.className='art';art.style.transform=`scale(${i.flipX?-1:1},${i.flipY?-1:1})`;art.innerHTML=artwork(i);
+  const text=document.createElement('div');text.className='caption';
+  text.textContent=i.text;
+  Object.assign(text.style,{fontSize:i.fontSize+'px',color:i.colors.text,justifyContent:{end:'flex-end',start:'flex-start',center:'center'}[i.align],alignItems:i.type==='header'?'flex-end':/readout|textblock/.test(i.type)?'flex-start':'center'});
+  if(/readout/.test(i.type))text.classList.add('readout-live');
+  if(i.readable)text.style.transform=`rotate(${-i.angle}deg)`;
+  if(i.label.startsWith('SENSOR SCAN INFORMATION')||i.label.startsWith('LIVE ENGINE'))text.textContent='';
+  e.append(art,text);return e;
+}
+const BTN={warp:'WARP DRIVE BUTTON',impulse:'IMPULSE DRIVE BUTTON',qtd:'QUANTUM TRAJECTORY DRIVE BUTTON',up:'SCROLL UP',down:'SCROLL DOWN',diag:'DIAGNOSTIC SYSTEM SCAN'};
+const partEls={};
+function refreshButtons(){
+  ['warp','impulse','qtd'].forEach(k=>{const el=partEls[k];if(!el)return;const d=S.drives[k];
+    el.classList.toggle('active',S.selected===k&&d.online);
+    el.classList.toggle('locked',!!d.locked);
+    el.classList.toggle('offline',!d.locked&&!d.online);
+    const cap=el.querySelector('.caption');const base={warp:'WARP DRIVE',impulse:'IMPULSE DRIVE',qtd:'QUANTUM TRAJECTORY DRIVE'}[k];
+    cap.textContent=base+(d.locked?' - LOCKED':!d.online?' - OFFLINE':'');
+    if(S.selected===k&&!d.online&&!d.locked)el.classList.add('active'),el.classList.remove('offline');
+  });
+}
+let engineWrap,engineTag,engineCanvas;
+function buildBoard(){
+  board.style.width=LAYOUT.canvas.width+'px';board.style.height=LAYOUT.canvas.height+'px';
+  LAYOUT.elements.forEach(i=>{const el=renderPart(i);board.append(el);
+    for(const k in BTN)if(i.label.startsWith(BTN[k])){partEls[k]=el;el.classList.add('btn');el.dataset.btn=k;}
+  });
+  const eng=LAYOUT.elements.find(e=>e.label.startsWith('LIVE ENGINE'));
+  const swap=Math.abs(eng.angle%180)===90;const w=swap?eng.height:eng.width,h=swap?eng.width:eng.height;
+  const cx=eng.x+eng.width/2,cy=eng.y+eng.height/2;const INS={l:22,r:30,t:16,b:10};
+  engineWrap=document.createElement('div');engineWrap.id='engine-wrap';
+  Object.assign(engineWrap.style,{left:(cx-w/2+INS.l)+'px',top:(cy-h/2+INS.t)+'px',width:(w-INS.l-INS.r)+'px',height:(Math.min(h,LAYOUT.canvas.height-(cy-h/2))-INS.t-INS.b)+'px'});
+  engineCanvas=document.createElement('canvas');engineTag=document.createElement('div');engineTag.id='engine-tag';
+  engineWrap.append(engineCanvas,engineTag);board.append(engineWrap);
+  board.append(buildSensor());
+  partEls.warp.onclick=()=>pickDrive('warp');partEls.impulse.onclick=()=>pickDrive('impulse');partEls.qtd.onclick=()=>pickDrive('qtd');
+  partEls.up.onclick=()=>$('.sp-list').scrollBy({top:-66,behavior:'smooth'});
+  partEls.down.onclick=()=>$('.sp-list').scrollBy({top:66,behavior:'smooth'});
+  partEls.diag.onclick=runDiagnostic;
+  renderSensor();
+}
+function pickDrive(id){S.selected=id;S.sel=id;S.tab=(S.tab==='tune')?'tune':'status';S.msg='';renderSensor();}
+function fit(){boardScale=Math.min(1,innerWidth/LAYOUT.canvas.width);board.style.transform='scale('+boardScale+')';$('#stage').style.height=LAYOUT.canvas.height*boardScale+'px';}
+addEventListener('resize',fit);
+
+/* ================= CORE ANIMATIONS (virtual 380x360 space) ================= */
+const TONES=[{fill:'#ffffff',stroke:'#ffffff'},{fill:'#c4c4c4',stroke:'#dcdcdc'},{fill:'#757575',stroke:'#909090'},{fill:'#333333',stroke:'#4d4d4d'}];
+const rr=(c,x,y,w,h,r)=>{c.beginPath();if(c.roundRect)c.roundRect(x,y,w,h,Math.max(0,r));else c.rect(x,y,w,h);};
+function triPath(c,cx,cy,r){c.beginPath();for(let i=0;i<3;i++){const a=-Math.PI/2+i*2*Math.PI/3,x=cx+r*Math.cos(a),y=cy+r*Math.sin(a);i?c.lineTo(x,y):c.moveTo(x,y);}c.closePath();}
+function fillStroke(c,f,s,lw){if(f){c.fillStyle=f;c.fill();}if(s){c.strokeStyle=s;c.lineWidth=lw;c.stroke();}}
+function toneFor(i,ph){const idx=Math.floor((i-Math.floor(ph))%4);return TONES[((idx%4)+4)%4];}
+function edgeAlpha(t){return t<.08?t/.08:t>.9?(1-t)/.1:1;}
+
+function drawWarp(c,p,ph,beat,am,k){
+  const cx=190,cy=194,coreR=46,len=112,hw=24;
+  const ang=[Math.PI/2,-Math.PI/6,-5*Math.PI/6];
+  c.save();c.globalAlpha=am;
+  ang.forEach(a=>{c.save();c.translate(cx,cy);c.rotate(a);
+    c.fillStyle='#1b1b1b';c.strokeStyle='#484848';c.lineWidth=2;c.beginPath();c.rect(coreR*.45,-hw,len,hw*2);c.fill();c.stroke();
+    c.fillStyle='#2c2c2c';c.strokeStyle='#6e6e6e';c.lineWidth=1;
+    c.fillRect(coreR*.55,-hw-7,len-14,7);c.strokeRect(coreR*.55,-hw-7,len-14,7);c.fillRect(coreR*.55,hw,len-14,7);c.strokeRect(coreR*.55,hw,len-14,7);
+    c.strokeStyle='#3b3b3b';c.lineWidth=2;for(let d=coreR*.65;d<coreR*.45+len-10;d+=14){c.beginPath();c.moveTo(d,-hw);c.lineTo(d,hw);c.stroke();}
+    const cp=coreR*.45+len;c.fillStyle='#3a3a3a';c.strokeStyle='#888';c.lineWidth=1.5;rr(c,cp-4,-hw-10,16,(hw+10)*2,3);c.fill();c.stroke();c.restore();});
+  triPath(c,cx,cy,coreR*1.18);fillStroke(c,'#262626','#666',3);
+  const n=Math.round(p.layers),rx=p.size*.5,ry=rx*p.round,sd=coreR*.45+len-6,ed=coreR*.42,tr=sd-ed;
+  c.save();if(p.blur>0)c.filter=`blur(${p.blur*k}px)`;
+  for(let i=0;i<n;i++){let t=((i+ph)/n)%1;if(t<0)t+=1;const tone=toneFor(i,ph),dist=sd-t*tr;
+    c.globalAlpha=Math.max(0,Math.min(1,p.opacity*edgeAlpha(t)*am));
+    ang.forEach(a=>{c.save();c.translate(cx,cy);c.rotate(a);c.translate(dist,0);c.rotate(Math.PI/2);c.fillStyle=tone.fill;c.strokeStyle=tone.stroke;c.lineWidth=1.5;c.beginPath();c.ellipse(0,0,rx,ry,0,0,Math.PI*2);c.fill();c.stroke();c.restore();});}
+  c.restore();
+  c.save();c.globalAlpha=am;c.shadowColor='#fff';c.shadowBlur=(14+beat*18)*k;c.translate(cx,cy);const sc=1+beat*.05;c.scale(sc,sc);
+  const g=c.createRadialGradient(0,0,2,0,0,coreR);g.addColorStop(0,'#fff');g.addColorStop(.55,'#d4d4d4');g.addColorStop(1,'#585858');
+  triPath(c,0,0,coreR);fillStroke(c,g,'#fff',2.5);triPath(c,0,0,coreR*.48);fillStroke(c,'#fff','#e0e0e0',1);c.restore();c.restore();
+}
+function drawQTD(c,p,ph,beat,am,k){
+  const cx=190,cy=190,ringR=158,R=p.size*.5;
+  c.save();c.globalAlpha=am;
+  c.strokeStyle='#1b1b1b';c.lineWidth=16;c.beginPath();c.arc(cx,cy,ringR,0,Math.PI*2);c.stroke();
+  c.strokeStyle='#484848';c.lineWidth=2;[ringR-8,ringR+8].forEach(r=>{c.beginPath();c.arc(cx,cy,r,0,Math.PI*2);c.stroke();});
+  for(let i=0;i<8;i++){c.save();c.translate(cx,cy);c.rotate(i*Math.PI/4);
+    c.fillStyle='#2c2c2c';c.strokeStyle='#6e6e6e';c.lineWidth=1;c.fillRect(ringR-34,-5,26,10);c.strokeRect(ringR-34,-5,26,10);
+    c.fillStyle='#3a3a3a';c.strokeStyle='#888';c.lineWidth=1.5;rr(c,ringR+6,-9,12,18,3);c.fill();c.stroke();c.restore();}
+  const n=Math.round(p.layers),r0=ringR-14,r1=R*.4;
+  c.save();if(p.blur>0)c.filter=`blur(${p.blur*k}px)`;
+  for(let i=0;i<n;i++){let t=((i+ph)/n)%1;if(t<0)t+=1;const tone=toneFor(i,ph),r=r0-t*(r0-r1);
+    c.globalAlpha=Math.max(0,Math.min(1,p.opacity*edgeAlpha(t)*am));
+    c.fillStyle=tone.fill;c.globalAlpha*=.22;c.beginPath();c.arc(cx,cy,r,0,Math.PI*2);c.fill();
+    c.globalAlpha=Math.max(0,Math.min(1,p.opacity*edgeAlpha(t)*am));c.strokeStyle=tone.stroke;c.lineWidth=2;c.beginPath();c.arc(cx,cy,r,0,Math.PI*2);c.stroke();}
+  c.restore();
+  c.save();c.globalAlpha=am;
+  [0,1,2].forEach(j=>{c.save();c.translate(cx,cy);c.rotate(ph*.5+j*Math.PI/3);const rx=R*1.55,ry=Math.max(4,rx*p.round);
+    c.strokeStyle=j===0?'#fff':j===1?'#c4c4c4':'#909090';c.lineWidth=2;c.beginPath();c.ellipse(0,0,rx,ry,0,0,Math.PI*2);c.stroke();
+    const na=ph*1.4+j*2;c.fillStyle='#fff';c.shadowColor='#fff';c.shadowBlur=8*k;c.beginPath();c.arc(rx*Math.cos(na),ry*Math.sin(na),3.2,0,Math.PI*2);c.fill();c.restore();});
+  c.shadowColor='#fff';c.shadowBlur=(16+beat*22)*k;
+  const g=c.createRadialGradient(cx-R*.3,cy-R*.3,2,cx,cy,R*(1+beat*.05));g.addColorStop(0,'#fff');g.addColorStop(.5,'#d4d4d4');g.addColorStop(1,'#585858');
+  c.fillStyle=g;c.strokeStyle='#fff';c.lineWidth=2;c.beginPath();c.arc(cx,cy,R*(1+beat*.05),0,Math.PI*2);c.fill();c.stroke();
+  c.shadowBlur=0;c.fillStyle='#fff';c.beginPath();c.arc(cx,cy,R*.22,0,Math.PI*2);c.fill();c.restore();c.restore();
+}
+function drawImpulse(c,p,ph,beat,am,k){
+  const cx=190,cy=190,H=150;
+  c.save();c.globalAlpha=am;
+  rr(c,cx-H-8,cy-H-8,(H+8)*2,(H+8)*2,14);fillStroke(c,'#161616','#484848',3);
+  rr(c,cx-H+4,cy-H+4,(H-4)*2,(H-4)*2,8);fillStroke(c,'#101010','#3b3b3b',2);
+  for(let i=0;i<4;i++){c.save();c.translate(cx,cy);c.rotate(i*Math.PI/2);
+    c.fillStyle='#2c2c2c';c.strokeStyle='#6e6e6e';c.lineWidth=1;c.fillRect(-26,-H-8,52,10);c.strokeRect(-26,-H-8,52,10);
+    c.fillStyle='#3a3a3a';c.strokeStyle='#888';c.lineWidth=1.5;rr(c,-18,-H-20,36,13,3);c.fill();c.stroke();
+    c.strokeStyle='#3b3b3b';c.lineWidth=2;for(let d=-H+28;d<-30;d+=14){c.beginPath();c.moveTo(-6,d);c.lineTo(6,d);c.stroke();}c.restore();}
+  const n=Math.round(p.layers),outer=Math.min(2*(H-10),p.size*2.2),inner=p.size*.28;
+  c.save();if(p.blur>0)c.filter=`blur(${p.blur*k}px)`;
+  for(let i=0;i<n;i++){let t=((i+ph)/n)%1;if(t<0)t+=1;const tone=toneFor(i,ph),side=outer-t*(outer-inner),rad=side*.5*p.round;
+    const a=Math.max(0,Math.min(1,p.opacity*edgeAlpha(t)*am));
+    rr(c,cx-side/2,cy-side/2,side,side,rad);c.globalAlpha=a*.2;c.fillStyle=tone.fill;c.fill();c.globalAlpha=a;c.strokeStyle=tone.stroke;c.lineWidth=2;c.stroke();}
+  c.restore();
+  c.save();c.globalAlpha=am;c.shadowColor='#fff';c.shadowBlur=(12+beat*18)*k;const s=inner*(1+beat*.08);
+  rr(c,cx-s/2,cy-s/2,s,s,s*.5*p.round);const g=c.createRadialGradient(cx,cy,2,cx,cy,s);g.addColorStop(0,'#fff');g.addColorStop(.6,'#d4d4d4');g.addColorStop(1,'#707070');fillStroke(c,g,'#fff',2);
+  c.restore();c.restore();
+}
+function drawLock(c,txt){
+  c.save();c.fillStyle='rgba(0,0,0,.35)';c.fillRect(0,0,380,360);
+  c.strokeStyle='#d24a4a';c.lineWidth=7;c.beginPath();c.arc(190,150,24,Math.PI,0);c.stroke();
+  c.fillStyle='#d24a4a';rr(c,160,150,60,48,6);c.fill();c.fillStyle='#000';c.beginPath();c.arc(190,172,6,0,Math.PI*2);c.fill();
+  c.fillStyle='#d24a4a';c.font='bold 26px Arial Narrow,Arial';c.textAlign='center';c.fillText(txt,190,232);c.restore();
+}
+const PH={warp:0,impulse:0,qtd:0};const DRAW={warp:drawWarp,qtd:drawQTD,impulse:drawImpulse};
+function renderCanvas(cv,id){
+  if(!cv||!cv.clientWidth)return;
+  const dpr=(devicePixelRatio||1)*boardScale,cw=cv.clientWidth,ch=cv.clientHeight,pw=Math.max(1,Math.round(cw*dpr)),ph=Math.max(1,Math.round(ch*dpr));
+  if(cv.width!==pw||cv.height!==ph){cv.width=pw;cv.height=ph;}
+  const c=cv.getContext('2d');c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,pw,ph);
+  const k=Math.min(cw/380,ch/360)*dpr;c.setTransform(k,0,0,k,(pw-380*k)/2,(ph-360*k)/2);
+  const d=S.drives[id],online=d.online&&!d.locked;
+  const am=online?1:(d.locked?.22:.3),beat=online?Math.pow(Math.sin(PH[id]*Math.PI),2):0;
+  DRAW[id](c,tune[id],PH[id],beat,am,k);
+  if(d.locked)drawLock(c,'LOCKED OUT');else if(!d.online){c.save();c.fillStyle='#aaa';c.font='bold 22px Arial Narrow,Arial';c.textAlign='center';c.fillText('OFFLINE',190,342);c.restore();}
+}
+let last=performance.now(),readT=0;
+function loop(now){
+  const dt=Math.min(.05,(now-last)/1000);last=now;
+  for(const id of ['warp','impulse','qtd']){const d=S.drives[id],online=d.online&&!d.locked;
+    const eff=online?(.35+.65*power(id)/100):0;PH[id]+=dt*tune[id].speed*eff*2.2;}
+  renderCanvas(engineCanvas,S.selected);
+  const mc=document.getElementById('miniCore');if(mc)renderCanvas(mc,S.sel);
+  const d=S.drives[S.selected],nm={warp:'WARP CORE',impulse:'IMPULSE DRIVE',qtd:'QUANTUM TRAJECTORY CORE'}[S.selected];
+  engineTag.innerHTML=`<span>${nm}</span><span>${d.locked?'LOCKED OUT':d.online?'OUTPUT '+power(S.selected)+'%':'OFFLINE'}</span>`;
+  readT+=dt;if(readT>.6){readT=0;updateReadouts();}
+  requestAnimationFrame(loop);
+}
+function updateReadouts(){
+  ['NUMBER READOUT 1','NUMBER READOUT 2'].forEach((lab,n)=>{
+    const el=board.querySelector('[aria-label="'+lab+'"] .caption');if(!el)return;
+    const load=(power('warp')+power('impulse')+(S.drives.qtd.online?power('qtd'):0))/100;
+    let out=[];for(let i=0;i<14;i++){const v=Math.floor((Math.random()*8000+1000)*(.3+load*.35));out.push(String(v).padStart(4,'0'));}
+    el.textContent=out.join('\n');
+  });
+}
+document.querySelectorAll('[data-dev]').forEach(b=>b.onclick=()=>{
+  const a=b.dataset.dev;
+  if(a==='damage'){const s=S.systems[Math.floor(Math.random()*S.systems.length)];applyDamage(s.id,20+Math.random()*50);}
+  if(a==='engines'){['warp','impulse','qtd'].forEach(id=>sysById(id).subs.forEach((_,i)=>applyDamage(id,40+Math.random()*50,i)));}
+  if(a==='mats')S.mats+=50;
+  if(a==='reset'){S=freshState();}
+  renderSensor();
+});
+if(new URLSearchParams(location.search).get('dev')==='0')document.getElementById('dev').style.display='none';
+fit();buildBoard();updateReadouts();requestAnimationFrame(loop);
+
+/* ================= PUBLIC API (for the game) ================= */
+window.EngineeringPanel={
+  state:()=>S,ship:SHIP,
+  on:f=>listeners.push(f),
+  damage:(id,amount,subIndex)=>{applyDamage(id,amount,subIndex);renderSensor();},
+  limits:()=>({maxWarp:maxWarp(),minWarp:SHIP.minWarp,maxImpulse:maxImpulse(),minImpulse:SHIP.minImpulse,qtdOnline:S.drives.qtd.online&&!S.drives.qtd.locked}),
+  setRepairMaterials:n=>{S.mats=n;renderSensor();}
+};
+</script></body></html>

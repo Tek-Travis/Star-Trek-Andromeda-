@@ -2,8 +2,17 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { Pass } from 'three/addons/postprocessing/Pass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createGalaxy } from './galaxy.js';
 import { ship, keys, TILT_Y, GALAXY_RADIUS } from './state.js';
+import {
+  getProceduralVisualSettings,
+  getQualityPresetConfig,
+  onProceduralVisualSettingsChanged
+} from './proceduralVisualSettings.js';
 
 /**
  * Scene presentation - single ship-orbit camera + classic solar-system look.
@@ -139,6 +148,20 @@ export function createScene() {
   renderer.toneMappingExposure = 1.3;
   renderer.shadowMap.enabled = false;
 
+  const isSoftwareGl = (() => {
+    try {
+      const gl = renderer.getContext?.();
+      if (!gl) return false;
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const name = ext
+        ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '')
+        : String(gl.getParameter(gl.RENDERER) || '');
+      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(name);
+    } catch {
+      return false;
+    }
+  })();
+
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(
     CLASSIC_FOV,
@@ -271,6 +294,8 @@ export function createScene() {
     }
   }
 
+  let systemComposer = null;
+
   function resize() {
     width = Math.max(1, window.innerWidth);
     height = Math.max(1, window.innerHeight);
@@ -285,6 +310,11 @@ export function createScene() {
       Math.min(window.devicePixelRatio || 1, 1.75)
     );
     renderer.setSize(width, height);
+
+    if (systemComposer) {
+      systemComposer.setPixelRatio(renderer.getPixelRatio());
+      systemComposer.setSize(width, height);
+    }
 
     updateStarSizes();
     updateLetterbox();
@@ -614,31 +644,37 @@ export function createScene() {
   skyGroup.visible = false;
   skyGroup.frustumCulled = false;
   const skyMaterials = [];
+  const skySharpMaterials = [];
+  const skyLayers = [];
   const skyGeometries = [];
 
   {
     const random = seededRandom(20260312);
     const tints = [
       [1, 1, 1],
-      [.75, .85, 1],
-      [1, .92, .75],
-      [1, .78, .6]
+      [.75, .86, 1],
+      [1, .93, .76],
+      [1, .78, .62],
+      [.84, .92, 1]
     ];
 
+    const initialVisuals = getProceduralVisualSettings();
+
     for (const layer of [
-      { count: 2600, size: 1.2, intensity: .55 },
-      { count: 900, size: 1.8, intensity: .8 },
-      { count: 160, size: 2.6, intensity: 1 }
+      { count: 2800, size: 1.2, sharpSize: 1.35, intensity: .58 },
+      { count: 950, size: 1.8, sharpSize: 2.05, intensity: .84 },
+      { count: 180, size: 2.6, sharpSize: 2.95, intensity: 1.05 }
     ]) {
       const positions = new Float32Array(layer.count * 3);
       const colors = new Float32Array(layer.count * 3);
+      const sizeMul = new Float32Array(layer.count);
 
       for (let i = 0; i < layer.count; i++) {
         const z = random() * 2 - 1;
         const angle = random() * TAU;
         const ring = Math.sqrt(1 - z * z);
         const tint = tints[Math.floor(random() * tints.length)];
-        const level = layer.intensity * (.45 + .55 * random());
+        const level = layer.intensity * (.42 + .58 * random());
 
         positions[i * 3] = Math.cos(angle) * ring * SYSTEM_SKY_RADIUS;
         positions[i * 3 + 1] = z * SYSTEM_SKY_RADIUS;
@@ -647,6 +683,7 @@ export function createScene() {
         colors[i * 3] = tint[0] * level;
         colors[i * 3 + 1] = tint[1] * level;
         colors[i * 3 + 2] = tint[2] * level;
+        sizeMul[i] = 0.72 + 0.68 * random();
       }
 
       const geometry = new THREE.BufferGeometry();
@@ -658,8 +695,12 @@ export function createScene() {
         'color',
         new THREE.BufferAttribute(colors, 3)
       );
+      geometry.setAttribute(
+        'aSizeMul',
+        new THREE.BufferAttribute(sizeMul, 1)
+      );
 
-      const material = new THREE.PointsMaterial({
+      const classicMaterial = new THREE.PointsMaterial({
         size: layer.size,
         vertexColors: true,
         map: dotTexture,
@@ -669,13 +710,60 @@ export function createScene() {
         depthWrite: false,
         sizeAttenuation: false
       });
-      material.userData.baseSize = layer.size;
+      classicMaterial.userData.baseSize = layer.size;
 
-      const points = new THREE.Points(geometry, material);
+      const sharpMaterial = new THREE.ShaderMaterial({
+        uniforms: {
+          uPointSize: { value: layer.sharpSize },
+          uPixelRatio: { value: 1 }
+        },
+        vertexShader: `
+          attribute vec3 color;
+          attribute float aSizeMul;
+          varying vec3 vColor;
+          uniform float uPointSize;
+          uniform float uPixelRatio;
+          void main() {
+            vColor = color;
+            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+            gl_Position = projectionMatrix * mvPosition;
+            gl_PointSize = max(1.0, uPointSize * uPixelRatio * aSizeMul);
+          }
+        `,
+        fragmentShader: `
+          varying vec3 vColor;
+          void main() {
+            vec2 uv = gl_PointCoord - vec2(0.5);
+            float d2 = dot(uv, uv) * 4.0;
+            if (d2 > 1.0) discard;
+            float core = exp(-d2 * 16.0);
+            float halo = exp(-d2 * 4.2) * 0.22;
+            float alpha = clamp(core + halo, 0.0, 1.0);
+            vec3 sc = vColor * (core * 1.45 + halo);
+            vec3 ov = max(sc - 0.62, 0.0);
+            sc = min(sc, vec3(0.62)) + 0.26 * (1.0 - exp(-ov / 0.26));
+            gl_FragColor = vec4(sc, alpha);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }
+        `,
+        transparent: false,
+        blending: THREE.AdditiveBlending,
+        depthTest: false,
+        depthWrite: false
+      });
+      sharpMaterial.userData.baseSize = layer.sharpSize;
+
+      const points = new THREE.Points(
+        geometry,
+        initialVisuals.enabled ? sharpMaterial : classicMaterial
+      );
       points.frustumCulled = false;
       points.renderOrder = -1000;
       skyGroup.add(points);
-      skyMaterials.push(material);
+      skyMaterials.push(classicMaterial);
+      skySharpMaterials.push(sharpMaterial);
+      skyLayers.push({ points, classicMaterial, sharpMaterial });
       skyGeometries.push(geometry);
     }
   }
@@ -732,6 +820,10 @@ export function createScene() {
 
     for (const material of [...skyMaterials, dustMaterial]) {
       material.size = material.userData.baseSize * scale;
+    }
+
+    for (const material of skySharpMaterials) {
+      material.uniforms.uPixelRatio.value = scale;
     }
   }
 
@@ -1526,6 +1618,106 @@ export function createScene() {
     });
   }
 
+  class SolarSystemDepthSplitPass extends Pass {
+    constructor() {
+      super();
+      this.needsSwap = false;
+      this.worldNear = SYSTEM_NEAR_MIN;
+    }
+
+    render(glRenderer, writeBuffer, readBuffer) {
+      const previousAutoClear = glRenderer.autoClear;
+      const previousClearColor = new THREE.Color();
+      glRenderer.getClearColor(previousClearColor);
+      const previousClearAlpha = glRenderer.getClearAlpha();
+
+      try {
+        glRenderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
+        glRenderer.setClearColor(SYSTEM_CLEAR_COLOR, 1);
+        glRenderer.autoClear = false;
+        glRenderer.clear(true, true, true);
+
+        // Pass 1: the world.
+        camera.layers.set(0);
+        setClip(this.worldNear, SYSTEM_FAR);
+        glRenderer.render(scene, camera);
+
+        // Pass 2: the ship and dust, in a fresh depth buffer.
+        glRenderer.clearDepth();
+        camera.layers.set(1);
+        setClip(shipNear, shipFar);
+        glRenderer.render(scene, camera);
+      } finally {
+        camera.layers.enable(0);
+        camera.layers.enable(1);
+        setClip(this.worldNear, SYSTEM_FAR);
+        glRenderer.setClearColor(previousClearColor, previousClearAlpha);
+        glRenderer.autoClear = previousAutoClear;
+      }
+    }
+  }
+
+  let depthSplitPass = null;
+  let bloomPass = null;
+  let outputPass = null;
+
+  function ensureSystemComposer() {
+    if (systemComposer) return systemComposer;
+
+    const pixelRatio = renderer.getPixelRatio();
+    const renderTarget = new THREE.WebGLRenderTarget(
+      Math.max(1, Math.round(width * pixelRatio)),
+      Math.max(1, Math.round(height * pixelRatio)),
+      {
+        type: THREE.HalfFloatType,
+        depthBuffer: true,
+        stencilBuffer: false
+      }
+    );
+    renderTarget.texture.name = 'SolarSystemHDR';
+
+    systemComposer = new EffectComposer(renderer, renderTarget);
+    systemComposer.setPixelRatio(pixelRatio);
+    systemComposer.setSize(width, height);
+
+    depthSplitPass = new SolarSystemDepthSplitPass();
+    const preset = getQualityPresetConfig(getProceduralVisualSettings().quality);
+    bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(width, height),
+      0.36 * preset.bloomScale,
+      0.42,
+      0.92
+    );
+    outputPass = new OutputPass();
+
+    systemComposer.addPass(depthSplitPass);
+    systemComposer.addPass(bloomPass);
+    systemComposer.addPass(outputPass);
+
+    return systemComposer;
+  }
+
+  function syncVisualSettings() {
+    if (disposed) return;
+    const vs = getProceduralVisualSettings();
+    const preset = getQualityPresetConfig(vs.quality);
+
+    for (const layer of skyLayers) {
+      layer.points.material = vs.enabled
+        ? layer.sharpMaterial
+        : layer.classicMaterial;
+    }
+
+    if (bloomPass) {
+      bloomPass.strength = 0.36 * preset.bloomScale;
+    }
+
+    updateStarSizes();
+  }
+
+  const unsubscribeVisualSettings = onProceduralVisualSettingsChanged(syncVisualSettings);
+  syncVisualSettings();
+
   function renderSystem(info) {
     const worldNear = THREE.MathUtils.clamp(
       nearestClearance(info) * .5,
@@ -1533,12 +1725,29 @@ export function createScene() {
       SYSTEM_NEAR_MAX
     );
 
+    const vs = getProceduralVisualSettings();
+    const useBloom = vs.enabled && vs.bloom && !isSoftwareGl;
+
+    if (useBloom) {
+      try {
+        shareLightsWithShipLayer();
+        skyGroup.position.copy(camera.position);
+        const composer = ensureSystemComposer();
+        depthSplitPass.worldNear = worldNear;
+        composer.render();
+        return;
+      } catch (err) {
+        console.warn('Bloom composer failed; falling back to direct system render.', err);
+      }
+    }
+
     const previousAutoClear = renderer.autoClear;
 
     try {
       shareLightsWithShipLayer();
       skyGroup.position.copy(camera.position);
 
+      renderer.setRenderTarget(null);
       renderer.autoClear = false;
       renderer.clear();
 
@@ -1712,6 +1921,153 @@ export function createScene() {
     }
   }
 
+  let galaxyMapRT = null;
+  let galaxyMapWorkCanvas = null;
+  let galaxyMapOrtho = null;
+  let galaxyMapPixels = null;
+
+  function captureGalaxyMap({ width: outW = 693, height: outH = 232, discoveredIDs = null } = {}) {
+    if (disposed || outW <= 0 || outH <= 0) return null;
+
+    const w = Math.max(1, Math.round(outW));
+    const h = Math.max(1, Math.round(outH));
+    const rtW = w * 2;
+    const rtH = h * 2;
+
+    if (!galaxyMapRT || galaxyMapRT.width !== rtW || galaxyMapRT.height !== rtH) {
+      galaxyMapRT?.dispose();
+      galaxyMapRT = new THREE.WebGLRenderTarget(rtW, rtH, {
+        colorSpace: THREE.SRGBColorSpace,
+        type: THREE.UnsignedByteType,
+        depthBuffer: true,
+        stencilBuffer: false
+      });
+      galaxyMapPixels = new Uint8Array(rtW * rtH * 4);
+    }
+
+    if (!galaxyMapWorkCanvas || galaxyMapWorkCanvas.width !== rtW || galaxyMapWorkCanvas.height !== rtH) {
+      galaxyMapWorkCanvas = document.createElement('canvas');
+      galaxyMapWorkCanvas.width = rtW;
+      galaxyMapWorkCanvas.height = rtH;
+    }
+
+    const cx = w / 2;
+    const cy = h / 2;
+    const mapR = Math.max(40, Math.min(cx - 22, cy - 15));
+    const halfW = GALAXY_RADIUS * (cx / mapR);
+    const halfH = GALAXY_RADIUS * (cy / mapR);
+
+    if (!galaxyMapOrtho) {
+      galaxyMapOrtho = new THREE.OrthographicCamera(
+        -halfW,
+        halfW,
+        halfH,
+        -halfH,
+        1,
+        GALAXY_RADIUS * 6
+      );
+      galaxyMapOrtho.layers.set(0);
+    } else {
+      galaxyMapOrtho.left = -halfW;
+      galaxyMapOrtho.right = halfW;
+      galaxyMapOrtho.top = halfH;
+      galaxyMapOrtho.bottom = -halfH;
+      galaxyMapOrtho.near = 1;
+      galaxyMapOrtho.far = GALAXY_RADIUS * 6;
+      galaxyMapOrtho.updateProjectionMatrix();
+    }
+
+    galaxyMapOrtho.position.set(0, GALAXY_RADIUS * 2, 0);
+    galaxyMapOrtho.up.set(0, 0, -1);
+    galaxyMapOrtho.lookAt(0, 0, 0);
+    galaxyMapOrtho.updateMatrixWorld(true);
+
+    const galaxySet = new Set(galaxyObjects);
+    const savedVis = scene.children.map(obj => [obj, obj.visible]);
+    const savedStars = galaxy.destinations.map(d => ({
+      star: d.star,
+      visible: d.star.visible,
+      scale: d.star.scale.clone(),
+      color: d.star.material.color.clone(),
+      opacity: d.star.material.opacity
+    }));
+    const noopBeforeRender = () => {};
+    const savedOnBeforeRender = scene.onBeforeRender;
+    const savedCoreIntensity = coreLight.intensity;
+    const savedAmbientIntensity = ambient.intensity;
+    const savedRT = renderer.getRenderTarget();
+    const savedClearColor = new THREE.Color();
+    renderer.getClearColor(savedClearColor);
+    const savedClearAlpha = renderer.getClearAlpha();
+    const savedAutoClear = renderer.autoClear;
+
+    const discSet = discoveredIDs
+      ? new Set(discoveredIDs)
+      : null;
+
+    try {
+      scene.onBeforeRender = noopBeforeRender;
+      for (const obj of scene.children) {
+        obj.visible = galaxySet.has(obj) || obj === coreLight || obj === ambient;
+      }
+      coreLight.intensity = GALAXY_RADIUS * 0.45 * controls.coreLight;
+      ambient.intensity = controls.ambientFill;
+
+      galaxy.destinations.forEach((d, idx) => {
+        const showStar = discSet ? discSet.has(d.id) : true;
+        d.star.visible = showStar;
+        if (showStar) {
+          d.star.material.opacity = 0.9;
+          d.star.material.color.copy(destinationColors[idx]).multiplyScalar(controls.destinationBrightness);
+          d.star.scale.setScalar(GALAXY_RADIUS * 0.015);
+        }
+      });
+
+      renderer.autoClear = true;
+      renderer.setRenderTarget(galaxyMapRT);
+      renderer.setClearColor(GALAXY_CLEAR_COLOR, 1);
+      renderer.clear();
+      renderer.render(scene, galaxyMapOrtho);
+      renderer.readRenderTargetPixels(galaxyMapRT, 0, 0, rtW, rtH, galaxyMapPixels);
+    } finally {
+      renderer.setRenderTarget(savedRT);
+      renderer.setClearColor(savedClearColor, savedClearAlpha);
+      renderer.autoClear = savedAutoClear;
+      scene.onBeforeRender = typeof savedOnBeforeRender === 'function' ? savedOnBeforeRender : noopBeforeRender;
+      coreLight.intensity = savedCoreIntensity;
+      ambient.intensity = savedAmbientIntensity;
+      for (const [obj, vis] of savedVis) {
+        obj.visible = vis;
+      }
+      for (const s of savedStars) {
+        s.star.visible = s.visible;
+        s.star.scale.copy(s.scale);
+        s.star.material.color.copy(s.color);
+        s.star.material.opacity = s.opacity;
+      }
+    }
+
+    const workCtx = galaxyMapWorkCanvas.getContext('2d');
+    const imgData = workCtx.createImageData(rtW, rtH);
+    const dst = imgData.data;
+    const rowBytes = rtW * 4;
+    for (let y = 0; y < rtH; y += 1) {
+      const srcOff = (rtH - 1 - y) * rowBytes;
+      const dstOff = y * rowBytes;
+      dst.set(galaxyMapPixels.subarray(srcOff, srcOff + rowBytes), dstOff);
+    }
+    workCtx.putImageData(imgData, 0, 0);
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = w;
+    outCanvas.height = h;
+    const outCtx = outCanvas.getContext('2d');
+    outCtx.imageSmoothingEnabled = true;
+    outCtx.imageSmoothingQuality = 'high';
+    outCtx.drawImage(galaxyMapWorkCanvas, 0, 0, w, h);
+    return outCanvas;
+  }
+
   function dispose() {
     if (disposed) return;
 
@@ -1750,12 +2106,24 @@ export function createScene() {
 
     for (const geometry of skyGeometries) geometry.dispose();
     for (const material of skyMaterials) material.dispose();
+    for (const material of skySharpMaterials) material.dispose();
+    unsubscribeVisualSettings?.();
+    bloomPass?.dispose();
+    outputPass?.dispose();
+    systemComposer?.dispose();
+    systemComposer = null;
+    depthSplitPass = null;
+    bloomPass = null;
+    outputPass = null;
+
     dustGeometry.dispose();
     dustMaterial.dispose();
     dotTexture.dispose();
 
     pulse.geometry.dispose();
     pulse.material.dispose();
+    galaxyMapRT?.dispose();
+    galaxyMapRT = null;
     draco.dispose();
     renderer.dispose();
     scene.clear();
@@ -1792,6 +2160,7 @@ export function createScene() {
         maximumDistance: maximumDistance()
       };
     },
-    resetCameraView
+    resetCameraView,
+    captureGalaxyMap
   };
 }

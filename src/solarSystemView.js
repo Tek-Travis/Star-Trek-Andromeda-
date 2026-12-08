@@ -25,6 +25,13 @@
 
 import * as THREE from 'three';
 import { validateSystem, systemExtent, orbitSpeed } from './solarSystemGenerator.js';
+import { getProceduralVisualSettings } from './proceduralVisualSettings.js';
+import {
+  buildProceduralStar,
+  buildProceduralPlanet,
+  buildProceduralMoon,
+  buildProceduralAsteroidField
+} from './proceduralSolarVisuals.js';
 
 export const SOLAR_VIEW_VERSION = 2;
 
@@ -135,6 +142,7 @@ export function createSolarSystemView({
   let highlightTexture = null;
 
   let current = null;
+  let currentSystemData = null;
   let time = 0;
   let selectedID = null;
   let markersVisible = true;
@@ -144,6 +152,7 @@ export function createSolarSystemView({
   let planets = [];
   let fields = [];
   let starGroup = null;
+  let starController = null;
 
   if (parent) parent.add(root);
 
@@ -180,12 +189,12 @@ export function createSolarSystemView({
 
   function getGlowTexture() {
     if (!glowTexture) {
-      glowTexture = radialTexture([
-        [0, 'rgba(255,255,255,1)'],
-        [0.12, 'rgba(255,255,255,0.55)'],
-        [0.35, 'rgba(255,255,255,0.14)'],
-        [1, 'rgba(255,255,255,0)']
-      ]);
+      glowTexture = radialTexture(Array.from({ length: 49 }, (_, i) => {
+        const t = i / 48;
+        const fade = 1 - THREE.MathUtils.smoothstep(t, 0.5, 1);
+        const a = Math.min(1, (0.85 * Math.exp(-9 * t) + 0.3 * Math.exp(-3.4 * t)) * fade);
+        return [t, 'rgba(255,255,255,' + a.toFixed(4) + ')'];
+      }), 256);
     }
     return glowTexture;
   }
@@ -330,6 +339,8 @@ export function createSolarSystemView({
   }
 
   function clearContent() {
+    starController?.disposeExtras?.();
+    starController = null;
     for (const child of [...content.children]) {
       content.remove(child);
       disposeTree(child);
@@ -419,7 +430,7 @@ export function createSolarSystemView({
     return mesh;
   }
 
-  function buildPlanet(planet) {
+  function buildPlanet(planet, visualSettings, starInfo, systemSeed) {
     const carrier = new THREE.Group();
     carrier.name = planet.name;
 
@@ -427,36 +438,67 @@ export function createSolarSystemView({
     tilt.rotation.z = planet.axialTilt;
     carrier.add(tilt);
 
-    const material = new THREE.MeshStandardMaterial({
-      map: planetTexture(planet),
-      roughness: 1,
-      metalness: 0
-    });
-    if (planet.type === 'lava') {
-      material.emissive = new THREE.Color('#ff5a1f');
-      material.emissiveMap = material.map;
-      material.emissiveIntensity = 0.9;
-    }
+    let body;
+    let proceduralCtrl = null;
+    let moons;
 
-    const body = new THREE.Mesh(sphereGeometry, material);
-    body.scale.setScalar(planet.radius);
-    tilt.add(body);
+    if (visualSettings?.enabled) {
+      const built = buildProceduralPlanet({
+        planet,
+        star: starInfo,
+        starSeed: systemSeed,
+        quality: visualSettings.quality
+      });
+      body = built.body;
+      proceduralCtrl = built;
+      tilt.add(body, built.extras);
+      if (built.ringMesh) tilt.add(built.ringMesh);
 
-    if (planet.ring) tilt.add(buildRing(planet));
-
-    const moons = planet.moons.map(moon => {
-      const pivot = new THREE.Group();
-      const mesh = new THREE.Mesh(sphereGeometry, new THREE.MeshStandardMaterial({
-        color: moon.color,
+      moons = planet.moons.map(moon => {
+        const pivot = new THREE.Group();
+        const mesh = buildProceduralMoon({
+          moon,
+          planetRadius: planet.radius,
+          planetSeed: planet.seed,
+          starColor: built.starColor,
+          quality: visualSettings.quality
+        });
+        pivot.add(mesh);
+        tilt.add(pivot);
+        return { data: moon, pivot };
+      });
+    } else {
+      const material = new THREE.MeshStandardMaterial({
+        map: planetTexture(planet),
         roughness: 1,
         metalness: 0
-      }));
-      mesh.scale.setScalar(planet.radius * moon.radiusScale);
-      mesh.position.x = planet.radius * moon.orbitScale;
-      pivot.add(mesh);
-      tilt.add(pivot);
-      return { data: moon, pivot };
-    });
+      });
+      if (planet.type === 'lava') {
+        material.emissive = new THREE.Color('#ff5a1f');
+        material.emissiveMap = material.map;
+        material.emissiveIntensity = 0.9;
+      }
+
+      body = new THREE.Mesh(sphereGeometry, material);
+      body.scale.setScalar(planet.radius);
+      tilt.add(body);
+
+      if (planet.ring) tilt.add(buildRing(planet));
+
+      moons = planet.moons.map(moon => {
+        const pivot = new THREE.Group();
+        const mesh = new THREE.Mesh(sphereGeometry, new THREE.MeshStandardMaterial({
+          color: moon.color,
+          roughness: 1,
+          metalness: 0
+        }));
+        mesh.scale.setScalar(planet.radius * moon.radiusScale);
+        mesh.position.x = planet.radius * moon.orbitScale;
+        pivot.add(mesh);
+        tilt.add(pivot);
+        return { data: moon, pivot };
+      });
+    }
 
     const reach = Math.max(planet.radius * 1.3, extent * PICK_MIN_EXTENT_FRACTION);
     const pick = new THREE.Mesh(sphereGeometry, new THREE.MeshBasicMaterial({ visible: false }));
@@ -480,10 +522,21 @@ export function createSolarSystemView({
     const orbit = buildOrbitLine(planet.orbitRadius);
 
     content.add(orbit, carrier);
-    return { data: planet, carrier, body, pick, highlight, orbit, moons };
+    return { data: planet, carrier, body, proceduralCtrl, pick, highlight, orbit, moons };
   }
 
-  function buildField(field) {
+  function buildField(field, visualSettings) {
+    if (visualSettings?.enabled) {
+      const built = buildProceduralAsteroidField({
+        field,
+        hazeTexture: hazeTexture(field),
+        remapRingUV,
+        quality: visualSettings.quality
+      });
+      content.add(built.group);
+      return built;
+    }
+
     const random = rng(field.seed);
     const mesh = new THREE.InstancedMesh(
       rockGeometry,
@@ -577,14 +630,45 @@ export function createSolarSystemView({
       clearContent();
       usedKeys = new Set();
       current = system.id;
+      currentSystemData = system;
       extent = systemExtent(system);
 
-      starGroup = buildStar(system.star);
-      planets = system.planets.map(buildPlanet);
-      fields = system.asteroidFields.map(buildField);
+      const visualSettings = getProceduralVisualSettings();
+      if (visualSettings.enabled) {
+        starController = buildProceduralStar({
+          star: system.star,
+          seed: system.seed,
+          quality: visualSettings.quality,
+          lensFlare: visualSettings.lensFlare,
+          glowTexture: getGlowTexture(),
+          createCanvas
+        });
+        starGroup = starController.group;
+        content.add(starGroup);
+      } else {
+        starGroup = buildStar(system.star);
+      }
+
+      planets = system.planets.map(p => buildPlanet(p, visualSettings, system.star, system.seed));
+      fields = system.asteroidFields.map(f => buildField(f, visualSettings));
 
       pruneCache();
       if (!planets.some(p => p.data.id === selectedID)) selectedID = null;
+      positionPlanets();
+      applyHighlight();
+      return this;
+    },
+
+    refreshVisuals() {
+      requireAlive();
+      if (!currentSystemData) return this;
+      const savedSelected = selectedID;
+      const savedTime = time;
+      const savedMarkers = markersVisible;
+      this.show(currentSystemData);
+      selectedID = planets.some(p => p.data.id === savedSelected) ? savedSelected : null;
+      markersVisible = savedMarkers;
+      time = savedTime;
       positionPlanets();
       applyHighlight();
       return this;
@@ -596,17 +680,22 @@ export function createSolarSystemView({
       usedKeys = new Set();
       pruneCache();
       current = null;
+      currentSystemData = null;
       selectedID = null;
       extent = 0;
       return this;
     },
 
-    update(dt) {
+    update(dt, camera = null) {
       requireAlive();
       if (!Number.isFinite(dt) || dt < 0) return;
       time += dt;
-      for (const p of planets) p.body.rotation.y += p.data.rotationSpeed * dt;
+      for (const p of planets) {
+        p.body.rotation.y += p.data.rotationSpeed * dt;
+        p.proceduralCtrl?.update(dt, time);
+      }
       if (starGroup) starGroup.rotation.y += 0.02 * dt;
+      starController?.update(dt, time, camera);
       positionPlanets();
     },
 

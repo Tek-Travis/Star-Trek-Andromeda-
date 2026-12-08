@@ -46,6 +46,7 @@ const deny=(code,message)=>({ok:false,code,message});
 export const CARGO_CONTRACT_VERSION=1;
 export const CARGO_EVENTS=Object.freeze({
   CONSUMED:'cargo.inventory.consumed',
+  REPLENISHED:'cargo.inventory.replenished',
   FOOD_ADVANCED:'cargo.food.consumption-advanced',
   FOOD_DEPLETED:'cargo.food.depleted'
 });
@@ -116,6 +117,19 @@ export function planCargoConsumption(cargo,{itemID,amount,reason}={}){
   return {ok:true,event:{type:CARGO_EVENTS.CONSUMED,payload:p},
     remaining:cargo.items[itemID].amount-amount};
 }
+export function planCargoReplenish(cargo,{itemID,amount,reason}={}){
+  const validation=validateCargoState(cargo);if(validation!==true)return deny('cargo-state',String(validation));
+  const p={itemID,amount,reason},valid=validConsumption(p);
+  if(valid!==true)return deny('cargo-request',String(valid));
+  let added=amount;
+  if(itemID==='food'){
+    const room=Math.max(0,100-cargo.items.food.amount);
+    if(room<=1e-9)return deny('cargo-full','Food reserve is already at 100%.');
+    added=Math.min(amount,room);
+  }
+  return {ok:true,added,event:{type:CARGO_EVENTS.REPLENISHED,payload:{itemID,amount:added,reason}},
+    nextAmount:cargo.items[itemID].amount+added};
+}
 
 /** Read-only demand lookup. It must not assign crew or mutate game state. */
 export function registerCargo(store,{getFoodDemand=()=>({crew:ship.crew,efficiency:ship.efficiency})}={}){
@@ -155,8 +169,19 @@ export function registerCargo(store,{getFoodDemand=()=>({crew:ship.crew,efficien
       const next=clone(s);next.items[p.itemID].amount=Math.max(0,next.items[p.itemID].amount-p.amount);return next;
     }
   });
-  // There is deliberately no unrestricted UI command to spend arbitrary stock.
-  // Validated weapon/repair commands compose consumption events themselves.
+  store.registerEvent(CARGO_EVENTS.REPLENISHED,{
+    domain:'cargo',validate:validConsumption,
+    reduce:(s,p)=>{
+      const next=clone(s);
+      if(p.itemID==='food'){
+        next.items.food.amount=Math.min(100,next.items.food.amount+p.amount);
+      }else{
+        next.items[p.itemID].amount+=p.amount;
+      }
+      return next;
+    }
+  });
+  // Validated weapon/repair/trade commands compose consumption/replenishment events themselves.
 }
 
 export function getCargoFoodPercent(snapshot){return requireCargo(snapshot).items.food.amount;}
@@ -194,5 +219,6 @@ export function getCargoEventDescription(event){
   const p=event?.payload??{};
   if(event?.type===CARGO_EVENTS.FOOD_DEPLETED)return 'Cargo reports that food supplies are depleted.';
   if(event?.type===CARGO_EVENTS.CONSUMED)return 'Cargo consumed '+String(p.amount)+' '+String(p.itemID)+' — '+String(p.reason)+'.';
+  if(event?.type===CARGO_EVENTS.REPLENISHED)return 'Cargo received '+String(p.amount)+' '+String(p.itemID)+' — '+String(p.reason)+'.';
   return null;
 }

@@ -1,5 +1,7 @@
 import { ship, keys, TILT_Y, GALAXY_RADIUS, GALAXY_SCALE } from './state.js';
 import { getAutopilotInput, updateDiscovery } from './navigation.js';
+import { CONSOLE_SFX, unlockConsoleAudio } from './consoles/lcarsHost.js';
+import { getEffectiveDriveThrustMultipliers } from './driveTuning.js';
 
 /**
  * Flight simulation - Cargo migration version + solar-system environment.
@@ -62,13 +64,14 @@ export const BASE_TERMINAL_SPEED = 500 / 2.4;
 
 const BASE_THRUST = 500;
 const GALAXY_BOOST_THRUST = 10000;
-const SYSTEM_BOOST_MULTIPLIER = 3;
 const SPEED_SCALE_SECONDS = 1;
 const MIN_SPEED_SCALE = 1e-3;
 const MAX_SPEED_SCALE = 1e3;
 
 let systemSpeedScale = 1;
 let systemSpeedScaleReady = false;
+let wasGalaxyBoosting = false;
+let wasBlockedSystemWarp = false;
 
 export function getSystemSpeedScale() {
   return systemSpeedScale;
@@ -79,6 +82,7 @@ export function getSystemSpeedScale() {
 export function resetSystemSpeedScale() {
   systemSpeedScale = 1;
   systemSpeedScaleReady = false;
+  wasBlockedSystemWarp = false;
 }
 
 // Retained for compatibility with old imports. No station docking is supported.
@@ -94,6 +98,8 @@ export function showToast(message) {
 }
 export function triggerScan() {
   ship.scanTimer = 2.2;
+  unlockConsoleAudio();
+  CONSOLE_SFX.scanStart();
   // A visual pulse does not grant discovery, cargo, or target information.
   showToast('Subspace scan pulse emitted.');
 }
@@ -181,17 +187,35 @@ export function update(dt, options = {}) {
     ay /= length;
   }
 
-  const boosting = Boolean(!automaticFlight
+  const shiftPressed = Boolean(!automaticFlight
     && (keys.ShiftLeft || keys.ShiftRight)
     && (ax !== 0 || ay !== 0));
 
+  if (inSystem && shiftPressed) {
+    if (!wasBlockedSystemWarp) {
+      wasBlockedSystemWarp = true;
+      showToast('Warp drives are offline inside solar systems — Impulse only.');
+    }
+  } else {
+    wasBlockedSystemWarp = false;
+  }
+
+  const boosting = Boolean(!inSystem && shiftPressed);
+  if (boosting && !wasGalaxyBoosting) {
+    unlockConsoleAudio();
+    CONSOLE_SFX.warp();
+  }
+  wasGalaxyBoosting = boosting;
+
+  const { warpBoostMult, impulseBoostMult } = getEffectiveDriveThrustMultipliers(ship.systems);
   let thrust;
   if (inSystem) {
-    thrust = BASE_THRUST * systemSpeedScale
-      * (boosting ? SYSTEM_BOOST_MULTIPLIER : 1);
+    thrust = BASE_THRUST * systemSpeedScale * impulseBoostMult;
   } else {
     // The galaxy map is GALAXY_SCALE times larger, so thrust scales with it.
-    thrust = (boosting ? GALAXY_BOOST_THRUST : BASE_THRUST) * GALAXY_SCALE;
+    thrust = (boosting
+      ? GALAXY_BOOST_THRUST * warpBoostMult
+      : BASE_THRUST * impulseBoostMult) * GALAXY_SCALE;
   }
 
   if (ax !== 0 || ay !== 0) {

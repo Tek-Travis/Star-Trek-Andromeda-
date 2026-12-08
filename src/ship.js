@@ -1,6 +1,6 @@
 import { ship as shipState, TILT_Y } from './state.js';
 import { initializeGameStore, getGameStore, isGameStoreInitialized } from './gameStore.js';
-import { createInitialCargoState, registerCargo, validateCargoState, planCargoConsumption } from './cargo.js';
+import { createInitialCargoState, registerCargo, validateCargoState, planCargoConsumption, planCargoReplenish } from './cargo.js';
 
 /**
  * U.S.S. CAUSALITY — managed ship systems v3, Cargo-coordinated migration.
@@ -43,11 +43,12 @@ const fail=(code,message)=>({ok:false,code,message});
 let ownerStore=null,assignmentResolver=null,deliveredEvents=[],projectedHull=null;
 
 export const SHIP_IDENTITY=Object.freeze({
-  name:'U.S.S. CAUSALITY',registry:'NCC-965804',decks:5,crewComplement:50,
-  classification:'Intrepid-inspired experimental science vessel',
-  primaryDrive:'Quantum Trajectory Drive — installed, captain-disabled in Andromeda',
-  operatingDrive:'Emergency class-10 warp drive; now the operating installation',
-  warpCruiseRating:'Warp 9.9975',injectorManifold:'quadcyclic'
+  name:'U.S.S. CAUSALITY',registry:'NCC-965804',decks:4.5,lengthMeters:120,crewComplement:50,
+  classification:'Prototype Explorer — Intrepid-inspired experimental science vessel',
+  primaryDrive:'Experimental Quantum Trajectory Drive — captain-disabled in Andromeda (ALPHA8978 lockout)',
+  operatingDrive:'Emergency class-10 warp drive + Twin fusion impulse engines',
+  warpCruiseRating:'Warp 9.9975',injectorManifold:'quadcyclic',
+  phaserArrays:6,torpedoLaunchers:3
 });
 export const DEFAULT_BALANCE=Object.freeze({
   totalFuelCapacity:1000,energyCapacity:850,emergencyCapacity:150,
@@ -65,12 +66,12 @@ function def(id,name,category,power=0,mode='off',priority=50,extra={}){
   return {id,name,category,nominalPower:power,initialMode:mode,priority,...extra};
 }
 const DEFINITIONS=[
-  def('warp-core','Operating emergency warp-core assembly','engineering',0,'off',1),
-  def('aux-fusion','Auxiliary fusion generators','engineering',0,'off',2),
+  def('warp-core','Emergency Backup Warp Core assembly','engineering',0,'active',1),
+  def('aux-fusion','Auxiliary fusion generators','engineering',0,'active',2),
   def('eps','EPS distribution grid','engineering',0,'active',1),
   def('quantum-trajectory-drive','Quantum Trajectory Drive','propulsion',0,'disabled',90,
     {locked:true,lockReason:'Captain-disabled after arrival in Andromeda: unstable and not trusted.'}),
-  def('emergency-warp-drive','Class-10 emergency warp propulsion','propulsion',25),
+  def('emergency-warp-drive','Emergency Backup Warp Core propulsion','propulsion',25),
   def('nacelle-field-generators','Variable-geometry nacelle field generators','propulsion',8),
   def('impulse','Twin fusion impulse engines','propulsion',12),
   def('rcs','Reaction control thrusters','propulsion',3),
@@ -107,7 +108,8 @@ const LOG_TYPES=[
   'ship.systems.initialized','ship.environment.changed','system.mode.changed','power.request.changed',
   'shields.raised','shields.lowered','shields.power-lost','weapon.phaser.fired','weapon.torpedo.launched',
   'ship.damage.received','damage.incident.reported','hull-breach.contained','hull-breach.containment-lost',
-  'fire.automatically-suppressed','repair.started','repair.active','repair.paused','repair.completed','generation.status.changed'
+  'fire.automatically-suppressed','repair.started','repair.active','repair.paused','repair.completed','generation.status.changed',
+  'cargo.resupplied','fuel.resupplied'
 ];
 export function getInstalledSystemDefinitions(){return clone(DEFINITIONS);}
 function requireStore(){
@@ -225,7 +227,7 @@ export function initializeShipSystems(options={}){
     resources:{antimatter:provision.antimatter,deuterium:provision.deuterium},installed,
     energy:{reserve:options.energyReserve??b.energyCapacity,emergency:options.emergencyReserve??b.emergencyCapacity,
       capacity:b.energyCapacity,emergencyCapacity:b.emergencyCapacity},
-    power:{generated:0,delivered:0,discharged:0,unmet:0},generationStatus:{main:'off',auxiliary:'off'},
+    power:{generated:0,delivered:0,discharged:0,unmet:0},generationStatus:{main:'idle-no-demand',auxiliary:'idle-no-demand'},
     shields:{raised:false,charge:0,capacity:b.shieldCapacity},incidents:{},repairJobs:{},processedImpacts:{}};
   const valid=validateShipSystemsState(initial);if(valid!==true)throw new Error(String(valid));
   ownerStore=initializeGameStore({initialState:{shipSystems:initial,cargo},bindLegacyShip:false});
@@ -273,8 +275,8 @@ export function setPowerRequest(systemID,amount,commandID){return dispatch('ship
 export function setShieldsRaised(raised,commandID){return dispatch('ship.setShieldsRaised',{raised:raised??null},commandID);}
 export function firePhasers({arrayID='phaser-1',target=null,commandID}={}){return dispatch('ship.firePhasers',{arrayID,target},commandID);}
 export function fireTorpedo({launcherID='torpedo-forward-1',target=null,commandID}={}){return dispatch('ship.fireTorpedo',{launcherID,target},commandID);}
-export function applyIncomingDamage({impactID=null,amount=null,systemID=null}={}){
-  return dispatch('ship.applyIncomingDamage',{impactID,amount,systemID},typeof impactID==='string'?'ship-impact:'+impactID:undefined);
+export function applyIncomingDamage({impactID=null,amount=null,systemID=null,bypassShields=false,internalOnly=false}={}){
+  return dispatch('ship.applyIncomingDamage',{impactID,amount,systemID,bypassShields:Boolean(bypassShields),internalOnly:Boolean(internalOnly)},typeof impactID==='string'?'ship-impact:'+impactID:undefined);
 }
 export function reportDamageIncident({incidentID=null,type=null,deck=null,location=''}={}){
   return dispatch('ship.reportDamageIncident',{incidentID,type,deck,location:String(location)});
@@ -284,6 +286,12 @@ export function connectCrewRepairRoster(resolver){
 }
 export function startSystemRepair({systemID=null,assignmentID=null,commandID}={}){
   return dispatch('ship.startRepair',{systemID,assignmentID},commandID);
+}
+export function resupplyCargo({itemID=null,amount=null,reason='Trade resupply',commandID}={}){
+  return dispatch('ship.resupplyCargo',{itemID,amount,reason:String(reason||'Trade resupply')},commandID);
+}
+export function resupplyFuel({antimatter=0,deuterium=0,reason='Fuel resupply',commandID}={}){
+  return dispatch('ship.resupplyFuel',{antimatter,deuterium,reason:String(reason||'Fuel resupply')},commandID);
 }
 export function updateShipSystems(dt){
   const store=requireStore();if(!finite(dt)||dt<=0)return getShipSystemsSnapshot();
@@ -360,13 +368,16 @@ const ACTIONS={
   'ship.applyIncomingDamage':(s,p)=>{
     if(typeof p.impactID!=='string'||!p.impactID||!nonnegative(p.amount))return fail('impact','An impact ID and nonnegative damage are required.');
     if(p.systemID!==null&&!catalog.has(p.systemID))return fail('system','Unknown impacted system.');
-    const key='impact:'+p.impactID,signature=JSON.stringify({amount:p.amount,systemID:p.systemID});
+    const key='impact:'+p.impactID,signature=JSON.stringify({amount:p.amount,systemID:p.systemID,bypassShields:Boolean(p.bypassShields),internalOnly:Boolean(p.internalOnly)});
     if(own(s.processedImpacts,key)){const old=s.processedImpacts[key];return old.signature===signature?clone(old.result):fail('impact-reused','Impact ID was reused for different damage.');}
-    const absorbed=s.shields.raised&&powered(s,'shields')?Math.min(p.amount,s.shields.charge):0;
-    s.shields.charge-=absorbed;const remaining=p.amount-absorbed;s.hull=clamp(s.hull-remaining,0,100);
+    const bypass=Boolean(p.bypassShields||p.internalOnly);
+    const absorbed=!bypass&&s.shields.raised&&powered(s,'shields')?Math.min(p.amount,s.shields.charge):0;
+    s.shields.charge-=absorbed;const remaining=p.amount-absorbed;
+    const hullDamage=p.internalOnly?0:remaining;
+    s.hull=clamp(s.hull-hullDamage,0,100);
     if(p.systemID&&remaining>0){const x=s.installed[p.systemID];x.condition=clamp(x.condition-remaining,0,100);if(x.condition===0){x.mode=catalog.get(p.systemID).locked?'disabled':'off';x.requestedPower=0;x.deliveredPower=0;if(p.systemID==='shields')s.shields.raised=false;}}
-    const event=emit(s,'ship.damage.received',{impactID:p.impactID,amount:p.amount,shieldAbsorbed:absorbed,hullDamage:remaining,systemID:p.systemID});
-    const result={ok:true,actionID:event.actionID,shieldAbsorbed:absorbed,hullDamage:remaining,hull:s.hull};s.processedImpacts[key]={signature,result:clone(result)};return result;
+    const event=emit(s,'ship.damage.received',{impactID:p.impactID,amount:p.amount,shieldAbsorbed:absorbed,hullDamage,systemID:p.systemID});
+    const result={ok:true,actionID:event.actionID,shieldAbsorbed:absorbed,hullDamage,hull:s.hull};s.processedImpacts[key]={signature,result:clone(result)};return result;
   },
   'ship.reportDamageIncident':(s,p)=>{
     if(typeof p.incidentID!=='string'||!p.incidentID||!['hull-breach','fire'].includes(p.type)||!Number.isInteger(p.deck)||p.deck<1||p.deck>5)return fail('incident','Provide an incident ID, fire or hull-breach type, and deck 1–5.');
@@ -388,6 +399,29 @@ const ACTIONS={
       partsCommitted:material.materialUnits,materialSubunits:material.subunits});
     s.repairJobs[event.actionID]={id:event.actionID,systemID:p.systemID,assignmentID:p.assignmentID,status:'active',progressSeconds:0,
       materialSubunits:material.subunits,skillLevel:crew.skillLevel};return {ok:true,jobID:event.actionID};
+  },
+  'ship.resupplyCargo':(s,p)=>{
+    const planned=planCargoReplenish(s._cargo,{itemID:p.itemID,amount:p.amount,reason:p.reason});
+    if(!planned.ok)return planned;
+    if(p.itemID==='food')s._cargo.items.food.amount=Math.min(100,s._cargo.items.food.amount+planned.added);
+    else s._cargo.items[p.itemID].amount+=planned.added;
+    s._cargoEvents.push(planned.event);
+    const ev=emit(s,'cargo.resupplied',{itemID:p.itemID,amount:planned.added,reason:p.reason});
+    return {ok:true,actionID:ev.actionID,added:planned.added};
+  },
+  'ship.resupplyFuel':(s,p)=>{
+    const amAdd=nonnegative(p.antimatter)?p.antimatter:0;
+    const dAdd=nonnegative(p.deuterium)?p.deuterium:0;
+    if(amAdd<=0&&dAdd<=0)return fail('fuel-request','Provide a positive antimatter or deuterium quantity.');
+    const b=s.balance;
+    const amCap=b.totalFuelCapacity*.25,dCap=b.totalFuelCapacity*.75;
+    const amRoom=Math.max(0,amCap-s.resources.antimatter),dRoom=Math.max(0,dCap-s.resources.deuterium);
+    const actualAm=Math.min(amAdd,amRoom),actualD=Math.min(dAdd,dRoom);
+    if(actualAm<=EPS&&actualD<=EPS)return fail('fuel-full','Engineering reactor fuel tanks are already at capacity.');
+    s.resources.antimatter=Math.min(amCap,s.resources.antimatter+actualAm);
+    s.resources.deuterium=Math.min(dCap,s.resources.deuterium+actualD);
+    const ev=emit(s,'fuel.resupplied',{antimatter:actualAm,deuterium:actualD,reason:p.reason});
+    return {ok:true,actionID:ev.actionID,antimatter:actualAm,deuterium:actualD};
   }
 };
 function automaticDamageControl(s){
@@ -462,6 +496,12 @@ function advanceSystems(s,dt){
     if(!ready)continue;
     const x=s.installed[job.systemID];x.condition=Math.min(100,x.condition+dt/b.repairSecondsPerConditionPoint);job.progressSeconds+=dt;
     if(x.condition>=100){job.status='completed';emit(s,'repair.completed',{jobID:job.id,systemID:job.systemID,assignmentID:job.assignmentID});}
+  }
+  for(const wearId of ['warp-core','aux-fusion','emergency-warp-drive','impulse']){
+    const wx=s.installed[wearId];
+    if(wx&&wx.mode==='active'&&wx.condition>5){
+      wx.condition=Math.max(5,wx.condition-0.002*dt);
+    }
   }
   s.power={generated:generated/dt,delivered:delivered/dt,discharged:discharged/dt,unmet:unmet/dt};
 }

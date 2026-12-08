@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ship, keys, TILT_Y, GALAXY_RADIUS, GALAXY_SCALE } from './state.js';
+import { CONSOLE_SFX, unlockConsoleAudio } from './consoles/lcarsHost.js';
 
 /**
  * Galaxy navigation — expedition persistence + active-camera support
@@ -720,6 +721,9 @@ export function navigateTo(systemID) {
   for (const key of MANUAL_KEYS) {
     keys[key] = false;
   }
+
+  unlockConsoleAudio();
+  CONSOLE_SFX.warp();
 
   notify(
     `Course set: ${d.id}${
