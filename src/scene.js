@@ -1712,6 +1712,153 @@ export function createScene() {
     }
   }
 
+  let galaxyMapRT = null;
+  let galaxyMapWorkCanvas = null;
+  let galaxyMapOrtho = null;
+  let galaxyMapPixels = null;
+
+  function captureGalaxyMap({ width: outW = 693, height: outH = 232, discoveredIDs = null } = {}) {
+    if (disposed || outW <= 0 || outH <= 0) return null;
+
+    const w = Math.max(1, Math.round(outW));
+    const h = Math.max(1, Math.round(outH));
+    const rtW = w * 2;
+    const rtH = h * 2;
+
+    if (!galaxyMapRT || galaxyMapRT.width !== rtW || galaxyMapRT.height !== rtH) {
+      galaxyMapRT?.dispose();
+      galaxyMapRT = new THREE.WebGLRenderTarget(rtW, rtH, {
+        colorSpace: THREE.SRGBColorSpace,
+        type: THREE.UnsignedByteType,
+        depthBuffer: true,
+        stencilBuffer: false
+      });
+      galaxyMapPixels = new Uint8Array(rtW * rtH * 4);
+    }
+
+    if (!galaxyMapWorkCanvas || galaxyMapWorkCanvas.width !== rtW || galaxyMapWorkCanvas.height !== rtH) {
+      galaxyMapWorkCanvas = document.createElement('canvas');
+      galaxyMapWorkCanvas.width = rtW;
+      galaxyMapWorkCanvas.height = rtH;
+    }
+
+    const cx = w / 2;
+    const cy = h / 2;
+    const mapR = Math.max(40, Math.min(cx - 22, cy - 15));
+    const halfW = GALAXY_RADIUS * (cx / mapR);
+    const halfH = GALAXY_RADIUS * (cy / mapR);
+
+    if (!galaxyMapOrtho) {
+      galaxyMapOrtho = new THREE.OrthographicCamera(
+        -halfW,
+        halfW,
+        halfH,
+        -halfH,
+        1,
+        GALAXY_RADIUS * 6
+      );
+      galaxyMapOrtho.layers.set(0);
+    } else {
+      galaxyMapOrtho.left = -halfW;
+      galaxyMapOrtho.right = halfW;
+      galaxyMapOrtho.top = halfH;
+      galaxyMapOrtho.bottom = -halfH;
+      galaxyMapOrtho.near = 1;
+      galaxyMapOrtho.far = GALAXY_RADIUS * 6;
+      galaxyMapOrtho.updateProjectionMatrix();
+    }
+
+    galaxyMapOrtho.position.set(0, GALAXY_RADIUS * 2, 0);
+    galaxyMapOrtho.up.set(0, 0, -1);
+    galaxyMapOrtho.lookAt(0, 0, 0);
+    galaxyMapOrtho.updateMatrixWorld(true);
+
+    const galaxySet = new Set(galaxyObjects);
+    const savedVis = scene.children.map(obj => [obj, obj.visible]);
+    const savedStars = galaxy.destinations.map(d => ({
+      star: d.star,
+      visible: d.star.visible,
+      scale: d.star.scale.clone(),
+      color: d.star.material.color.clone(),
+      opacity: d.star.material.opacity
+    }));
+    const noopBeforeRender = () => {};
+    const savedOnBeforeRender = scene.onBeforeRender;
+    const savedCoreIntensity = coreLight.intensity;
+    const savedAmbientIntensity = ambient.intensity;
+    const savedRT = renderer.getRenderTarget();
+    const savedClearColor = new THREE.Color();
+    renderer.getClearColor(savedClearColor);
+    const savedClearAlpha = renderer.getClearAlpha();
+    const savedAutoClear = renderer.autoClear;
+
+    const discSet = discoveredIDs
+      ? new Set(discoveredIDs)
+      : null;
+
+    try {
+      scene.onBeforeRender = noopBeforeRender;
+      for (const obj of scene.children) {
+        obj.visible = galaxySet.has(obj) || obj === coreLight || obj === ambient;
+      }
+      coreLight.intensity = GALAXY_RADIUS * 0.45 * controls.coreLight;
+      ambient.intensity = controls.ambientFill;
+
+      galaxy.destinations.forEach((d, idx) => {
+        const showStar = discSet ? discSet.has(d.id) : true;
+        d.star.visible = showStar;
+        if (showStar) {
+          d.star.material.opacity = 0.9;
+          d.star.material.color.copy(destinationColors[idx]).multiplyScalar(controls.destinationBrightness);
+          d.star.scale.setScalar(GALAXY_RADIUS * 0.015);
+        }
+      });
+
+      renderer.autoClear = true;
+      renderer.setRenderTarget(galaxyMapRT);
+      renderer.setClearColor(GALAXY_CLEAR_COLOR, 1);
+      renderer.clear();
+      renderer.render(scene, galaxyMapOrtho);
+      renderer.readRenderTargetPixels(galaxyMapRT, 0, 0, rtW, rtH, galaxyMapPixels);
+    } finally {
+      renderer.setRenderTarget(savedRT);
+      renderer.setClearColor(savedClearColor, savedClearAlpha);
+      renderer.autoClear = savedAutoClear;
+      scene.onBeforeRender = typeof savedOnBeforeRender === 'function' ? savedOnBeforeRender : noopBeforeRender;
+      coreLight.intensity = savedCoreIntensity;
+      ambient.intensity = savedAmbientIntensity;
+      for (const [obj, vis] of savedVis) {
+        obj.visible = vis;
+      }
+      for (const s of savedStars) {
+        s.star.visible = s.visible;
+        s.star.scale.copy(s.scale);
+        s.star.material.color.copy(s.color);
+        s.star.material.opacity = s.opacity;
+      }
+    }
+
+    const workCtx = galaxyMapWorkCanvas.getContext('2d');
+    const imgData = workCtx.createImageData(rtW, rtH);
+    const dst = imgData.data;
+    const rowBytes = rtW * 4;
+    for (let y = 0; y < rtH; y += 1) {
+      const srcOff = (rtH - 1 - y) * rowBytes;
+      const dstOff = y * rowBytes;
+      dst.set(galaxyMapPixels.subarray(srcOff, srcOff + rowBytes), dstOff);
+    }
+    workCtx.putImageData(imgData, 0, 0);
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = w;
+    outCanvas.height = h;
+    const outCtx = outCanvas.getContext('2d');
+    outCtx.imageSmoothingEnabled = true;
+    outCtx.imageSmoothingQuality = 'high';
+    outCtx.drawImage(galaxyMapWorkCanvas, 0, 0, w, h);
+    return outCanvas;
+  }
+
   function dispose() {
     if (disposed) return;
 
@@ -1756,6 +1903,8 @@ export function createScene() {
 
     pulse.geometry.dispose();
     pulse.material.dispose();
+    galaxyMapRT?.dispose();
+    galaxyMapRT = null;
     draco.dispose();
     renderer.dispose();
     scene.clear();
@@ -1792,6 +1941,7 @@ export function createScene() {
         maximumDistance: maximumDistance()
       };
     },
-    resetCameraView
+    resetCameraView,
+    captureGalaxyMap
   };
 }

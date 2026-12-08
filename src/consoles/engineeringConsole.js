@@ -1,6 +1,7 @@
 import {
   assignBestRepairCrew,
   findAssigneeForJob,
+  clearCrewAssignment,
   syncCompletedRepairs
 } from '../crew.js';
 import {
@@ -9,6 +10,11 @@ import {
   getRepairMaterialCost,
   getInstalledSystemDefinitions
 } from '../ship.js';
+import {
+  CORE_DEFAULTS,
+  loadDriveTuning,
+  saveDriveTuning
+} from '../driveTuning.js';
 import {
   SHARED_FROSTED_CSS,
   CONSOLE_SFX,
@@ -50,10 +56,11 @@ const SHIP_SPEC = {
 const GROUPS = ['PROPULSION', 'POWER & EPS', 'DEFENSE & WEAPONS', 'SUPPORT & CREW', 'SENSORS & COMMAND'];
 
 const SYS_DEF = [
-  { id: 'warp', name: 'Emergency Warp Drive', group: 0, drive: true, storeIDs: ['warp-core', 'emergency-warp-drive', 'nacelle-field-generators'], toggleIDs: ['warp-core', 'emergency-warp-drive', 'nacelle-field-generators'], desc: 'Class-10 emergency warp propulsion, core & nacelle coils.', subs: [['Warp Core', 'warp-core'], ['Emergency Warp', 'emergency-warp-drive'], ['Nacelle Coils', 'nacelle-field-generators']] },
+  { id: 'warp', name: 'Emergency Warp Drive', group: 0, drive: true, storeIDs: ['emergency-warp-drive', 'nacelle-field-generators'], toggleIDs: ['emergency-warp-drive', 'nacelle-field-generators'], desc: 'Class-10 emergency warp propulsion & variable-geometry nacelle coils.', subs: [['Emergency Warp', 'emergency-warp-drive'], ['Nacelle Coils', 'nacelle-field-generators']] },
   { id: 'impulse', name: 'Impulse Drive', group: 0, drive: true, storeIDs: ['impulse', 'rcs'], toggleIDs: ['impulse', 'rcs'], desc: 'Twin fusion impulse engines and reaction control thrusters.', subs: [['Impulse Engines', 'impulse'], ['RCS Thrusters', 'rcs']] },
   { id: 'qtd', name: 'Quantum Trajectory Drive', group: 0, drive: true, storeIDs: ['quantum-trajectory-drive'], toggleIDs: [], desc: 'Experimental quantum jump drive. Captain lockout engaged in Andromeda.', subs: [['Quantum Core', 'quantum-trajectory-drive']] },
   { id: 'deflector', name: 'Navigational Deflector', group: 0, storeIDs: ['navigational-deflector'], toggleIDs: ['navigational-deflector'], desc: 'Clears interstellar debris and dust ahead of the vessel.', subs: [['Deflector Dish', 'navigational-deflector']] },
+  { id: 'warpcore', name: 'Main Warp Core Reactor', group: 1, storeIDs: ['warp-core'], toggleIDs: ['warp-core'], desc: 'Matter/antimatter primary power generator feeding the EPS grid.', subs: [['Warp Core Generator', 'warp-core']] },
   { id: 'eps', name: 'EPS Power Grid', group: 1, storeIDs: ['eps'], toggleIDs: ['eps'], desc: 'Electro-plasma distribution grid and reserve routing.', subs: [['Primary EPS Grid', 'eps']] },
   { id: 'fusion', name: 'Fusion Reactors', group: 1, storeIDs: ['aux-fusion'], toggleIDs: ['aux-fusion'], desc: 'Auxiliary deuterium fusion generators.', subs: [['Aux Fusion', 'aux-fusion']] },
   { id: 'shields', name: 'Deflector Shields', group: 2, storeIDs: ['shields'], toggleIDs: ['shields'], desc: 'Ship-wide regenerative deflector shield grid.', subs: [['Shield Grid', 'shields']] },
@@ -75,21 +82,13 @@ const SYS_DEF = [
   { id: 'comp', name: 'Computer, Nav & Comms', group: 4, storeIDs: ['computer', 'navigation', 'communications'], toggleIDs: ['computer', 'navigation', 'communications'], desc: 'Bio-neural computer core, astrogator nav, and subspace comms.', subs: [['Computer Core', 'computer'], ['Navigation', 'navigation'], ['Subspace Comms', 'communications']] }
 ];
 
-const CORE_DEFAULTS = {
-  warp: { speed: 1.0, size: 125, round: 0.34, blur: 1, layers: 10, opacity: 0.88 },
-  qtd: { speed: 1.0, size: 140, round: 0.35, blur: 1, layers: 10, opacity: 0.88 },
-  impulse: { speed: 1.0, size: 130, round: 0.18, blur: 1, layers: 8, opacity: 0.88 }
-};
-
-const TUNE_KEY = 'andromeda.engineering.tuning.v1';
-
 const SLIDERS = [
-  ['speed', 'ANIMATION SPEED', 0.1, 3, 0.05, v => 'x' + Number(v).toFixed(2)],
+  ['speed', 'ANIM SPEED', 0.1, 3, 0.05, v => 'x' + Number(v).toFixed(2)],
   ['size', 'WAVE SIZE', 40, 220, 2, v => v + ' px'],
   ['round', 'ROUNDNESS', 0.1, 1, 0.02, v => Number(v).toFixed(2)],
   ['blur', 'BLUR', 0, 20, 0.5, v => v + ' px'],
-  ['layers', 'ACTIVE LAYERS', 4, 20, 1, v => v],
-  ['opacity', 'LAYER OPACITY', 0.15, 1, 0.02, v => Number(v).toFixed(2)]
+  ['layers', 'LAYERS', 4, 20, 1, v => v],
+  ['opacity', 'OPACITY', 0.15, 1, 0.02, v => Number(v).toFixed(2)]
 ];
 
 const CONSOLE_CSS = `
@@ -115,8 +114,12 @@ const CONSOLE_CSS = `
   }
   @keyframes engPulse { from { opacity: 0.6; } to { opacity: 1; } }
 
+  .part { pointer-events: none; }
+  .part.btn { pointer-events: auto; z-index: 14; }
+
   #engine-wrap {
     position: absolute;
+    z-index: 10;
     background: rgba(12, 15, 18, 0.72);
     border: 1px solid rgba(255, 255, 255, 0.18);
     overflow: hidden;
@@ -138,6 +141,8 @@ const CONSOLE_CSS = `
   }
   #sensor {
     position: absolute;
+    z-index: 12;
+    pointer-events: auto;
     color: #ffffff;
   }
   .sp-title {
@@ -236,8 +241,9 @@ const CONSOLE_CSS = `
   .cols { flex: 1; display: grid; gap: 8px; min-height: 0; }
   .cols.drive { grid-template-columns: 222px 212px 1fr; }
   .cols.plain { grid-template-columns: 245px 1fr; }
-  .cols.tune { grid-template-columns: 190px 265px 225px; }
+  .cols.tune { grid-template-columns: 244px 236px 186px; }
   .cols.power { grid-template-columns: 1fr 1fr; }
+  .tune-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 8px; }
   .col {
     min-height: 0;
     overflow-y: auto;
@@ -308,8 +314,10 @@ const CONSOLE_CSS = `
   .slide { display: grid; grid-template-columns: 1fr auto; gap: 0 6px; margin-bottom: 5px; font-size: 10.5px; }
   .slide input { grid-column: 1/3; width: 100%; height: 14px; margin: 1px 0 0; accent-color: #eec331; cursor: pointer; }
   .slide b { color: #fff; font-weight: normal; font-variant-numeric: tabular-nums; font-family: 'Courier New', monospace; }
-  .rep { display: grid; grid-template-columns: 1fr 70px 48px; gap: 6px; align-items: center; min-height: 22px; border-bottom: 1px solid rgba(255,255,255,0.12); }
+  .rep { display: grid; grid-template-columns: 1fr 70px 48px; gap: 6px; align-items: center; min-height: 22px; border-bottom: 1px solid rgba(255,255,255,0.12); padding: 0 4px; border-radius: 4px; }
   .rep.hd { color: #ffd584; font-weight: 600; font-size: 10.5px; letter-spacing: 0.8px; }
+  .rep[data-sys] { cursor: pointer; }
+  .rep[data-sys]:hover { background: rgba(255, 255, 255, 0.14); }
   .prog { height: 10px; background: rgba(255,255,255,0.14); border-radius: 5px; overflow: hidden; margin: 8px 0; }
   .prog i { display: block; height: 100%; background: #eec331; width: 0; }
 `;
@@ -331,24 +339,10 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
   const partEls = {};
   const PH = { warp: 0, impulse: 0, qtd: 0 };
 
-  let tune = JSON.parse(JSON.stringify(CORE_DEFAULTS));
-  try {
-    const saved = JSON.parse(localStorage.getItem(TUNE_KEY) || 'null');
-    if (saved) {
-      for (const k in tune) {
-        if (saved[k]) Object.assign(tune[k], saved[k]);
-      }
-    }
-  } catch {
-    // Ignore storage issues.
-  }
+  let tune = loadDriveTuning();
 
   const saveTune = () => {
-    try {
-      localStorage.setItem(TUNE_KEY, JSON.stringify(tune));
-    } catch {
-      // Ignore storage issues.
-    }
+    tune = saveDriveTuning(tune);
   };
 
   const SYSTEM_CATALOG = new Map(getInstalledSystemDefinitions().map(d => [d.id, d]));
@@ -356,6 +350,8 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
   let isSliding = false;
   let renderedDetailSig = '';
   let renderedListSig = '';
+  let hadActiveRepairs = false;
+  const pendingPowerRequests = new Map();
   let cleanupSlideListeners = null;
 
   const state = {
@@ -387,7 +383,7 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
       .map(id => installed[id]?.condition)
       .filter(v => typeof v === 'number' && Number.isFinite(v));
     if (!vals.length) return 100;
-    return Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
+    return Math.floor(vals.reduce((a, b) => a + b, 0) / vals.length);
   }
 
   function isOnline(sys, snap) {
@@ -423,8 +419,8 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
 
   const hcol = h =>
     h >= 90 ? '#99ccff' : h >= 60 ? '#ffcc66' : h >= 30 ? '#ff9966' : '#ff5555';
-  const bar = h =>
-    `<div class="bar"><i style="width:${h}%;background:${hcol(h)}"></i></div>`;
+  const bar = (h, attr = '') =>
+    `<div class="bar"><i ${attr} style="width:${h}%;background:${hcol(h)}"></i></div>`;
 
   function repairMaterialsText(snap) {
     const sub = snap?.cargo?.items?.repairMaterial?.amount;
@@ -442,6 +438,23 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
     return `AM ${amPct}% · D2 ${d2Pct}% · MATS ${repairMaterialsText(snap)}`;
   }
 
+  function applySavedPowerRequest(store, systemID) {
+    const nom = Number(SYSTEM_CATALOG.get(systemID)?.nominalPower || 0);
+    let targetAmt = nom;
+    if (pendingPowerRequests.has(systemID)) {
+      targetAmt = Math.max(nom, Number(pendingPowerRequests.get(systemID) ?? nom));
+    } else if (systemID === 'emergency-warp-drive' || systemID === 'impulse') {
+      const boost = systemID === 'impulse' ? (tune.impulse?.boost ?? 1) : (tune.warp?.boost ?? 1);
+      targetAmt = Math.max(nom, Math.round(nom * boost * 2) / 2);
+    }
+    if (targetAmt > 0) {
+      store.dispatch({
+        type: 'ship.setPowerRequest',
+        payload: { systemID, amount: targetAmt }
+      });
+    }
+  }
+
   function setSingleSubsystemMode(systemID, mode) {
     const store = getStore?.();
     if (!store) return;
@@ -454,6 +467,7 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
       state.msg = res.message || `Could not set ${systemID} to ${mode}.`;
       state.msgBad = true;
     } else {
+      if (mode === 'active') applySavedPowerRequest(store, systemID);
       if (systemID === 'transporters' && mode === 'active') CONSOLE_SFX.transporter();
       else CONSOLE_SFX.select();
       state.msg = `${SYSTEM_CATALOG.get(systemID)?.name || systemID}: ${mode.toUpperCase()}.`;
@@ -475,6 +489,7 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
       state.msg = res.message || `Power request rejected for ${systemID}.`;
       state.msgBad = true;
     } else {
+      pendingPowerRequests.set(systemID, amount);
       state.msg = '';
       state.msgBad = false;
     }
@@ -486,7 +501,7 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
       .map(([label, storeId]) => {
         const entry = installed?.[storeId];
         const def = SYSTEM_CATALOG.get(storeId);
-        const h = Math.round(entry?.condition ?? 100);
+        const h = Math.floor(entry?.condition ?? 100);
         const mode = entry?.mode || 'off';
         const locked = Boolean(def?.locked);
         const deliv = Number(entry?.deliveredPower ?? 0).toFixed(1);
@@ -499,7 +514,7 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
             }).join('');
         return (
           `<div class="sub-card" data-sub-card="${storeId}">` +
-          `<div class="sub"><div class="n" title="${label} (${mode.toUpperCase()})">${label}</div>${bar(h)}<div class="pct" data-sub-pct="${storeId}" style="color:${hcol(h)}">${h}%</div></div>` +
+          `<div class="sub"><div class="n" title="${label} (${mode.toUpperCase()})">${label}</div>${bar(h, `data-sub-bar="${storeId}"`)}<div class="pct" data-sub-pct="${storeId}" style="color:${hcol(h)}">${h}%</div></div>` +
           `<div class="sub-meta"><span data-sub-pwr="${storeId}">${deliv}/${req} EU/s</span><div class="sub-modes">${modeBtns}</div></div>` +
           `</div>`
         );
@@ -532,6 +547,8 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
       if (res?.ok === false) {
         anyFailed = true;
         lastErr = res.message || 'Rejected';
+      } else if (nextMode === 'active') {
+        applySavedPowerRequest(store, systemID);
       }
     }
 
@@ -688,6 +705,7 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
         lastMsg = `${assignRes.crewMember.name} (Lvl ${assignRes.skillLevel}) repairing ${storeId} (-${cost.materialUnits.toFixed(3)} mats).`;
         onReport?.(`Repair started on ${storeId} by ${assignRes.crewMember.name}.`, { source: 'Engineering' });
       } else {
+        clearCrewAssignment(assignRes.crewMember.id);
         lastMsg = res?.message || 'Could not dispatch repair team.';
       }
     }
@@ -701,6 +719,8 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
       state.msg = lastMsg || 'No repair teams dispatched.';
       state.msgBad = true;
     }
+    if (state.diag.report) state.diag.report = buildReport(storeSnapshot());
+    renderedDetailSig = '';
     renderSensor();
   }
 
@@ -712,6 +732,7 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
       CONSOLE_SFX.blip();
       state.msg = 'All ship systems are at 100%.';
       state.msgBad = false;
+      renderedDetailSig = '';
       renderSensor();
       return;
     }
@@ -733,6 +754,7 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
           startedCount += 1;
           existingJobs.push({ systemID: storeId, status: 'active' });
         } else {
+          clearCrewAssignment(assignRes.crewMember.id);
           lastError = res?.message || 'Repair rejected.';
         }
       }
@@ -747,6 +769,8 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
       state.msg = lastError || 'Could not dispatch repair teams.';
       state.msgBad = true;
     }
+    if (state.diag.report) state.diag.report = buildReport(storeSnapshot());
+    renderedDetailSig = '';
     renderSensor();
   }
 
@@ -757,11 +781,13 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
     const res = applyIncomingDamage({
       impactID: `drill-${targetId}-${Date.now()}`,
       amount: 8,
-      systemID: targetId
+      systemID: targetId,
+      bypassShields: true,
+      internalOnly: true
     });
     if (res?.ok) {
       CONSOLE_SFX.blip();
-      state.msg = `Stress drill: 8% simulated fault applied to ${targetId}. Click REPAIR to dispatch crew.`;
+      state.msg = `Stress drill: 8% internal fault applied to ${targetId}. Click REPAIR to dispatch crew.`;
       state.msgBad = false;
       onReport?.(`Engineering stress drill applied to ${targetId}.`, { source: 'Engineering' });
     } else {
@@ -769,6 +795,8 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
       state.msg = res?.message || 'Drill failed.';
       state.msgBad = true;
     }
+    if (state.diag.report) state.diag.report = buildReport(storeSnapshot());
+    renderedDetailSig = '';
     renderSensor();
   }
 
@@ -777,24 +805,26 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
     const st = statusOf(sys, snap);
     const pwr = powerOf(sys.id, snap);
 
+    const boostPct = Math.round((tune[sys.id]?.boost ?? 1) * 100);
     let rows =
-      `<div class="kv"><span>STATUS</span><b style="color:${st.c}">${st.t}</b></div>` +
-      `<div class="kv"><span>POWER OUTPUT</span><b>${pwr}%</b></div>`;
+      `<div class="kv"><span>STATUS</span><b data-det-status style="color:${st.c}">${st.t}</b></div>` +
+      `<div class="kv"><span>POWER OUTPUT</span><b data-det-pwr>${pwr}%</b></div>` +
+      `<div class="kv"><span>DRIVE BOOST</span><b data-det-boost>${boostPct}%</b></div>`;
 
     if (sys.id === 'warp') {
       const maxW = pwr ? (SHIP_SPEC.minWarp + (SHIP_SPEC.maxWarp - SHIP_SPEC.minWarp) * (pwr / 100)).toFixed(2) : '--';
-      rows += `<div class="kv"><span>MAX WARP</span><b>${maxW}</b></div>`;
+      rows += `<div class="kv"><span>MAX WARP</span><b data-det-maxw>${maxW}${pwr && boostPct !== 100 ? ` (${boostPct}%)` : ''}</b></div>`;
     } else if (sys.id === 'impulse') {
-      rows += `<div class="kv"><span>MAX IMPULSE</span><b>${pwr}%</b></div>`;
+      rows += `<div class="kv"><span>MAX IMPULSE</span><b data-det-maxi>${pwr ? Math.round((pwr * boostPct) / 100) : 0}%</b></div>`;
     } else if (sys.id === 'qtd') {
       rows +=
         `<div class="kv"><span>JUMP RANGE</span><b>${state.qtdPreviewUnlocked ? Math.round((SHIP_SPEC.qtdRangeLY * h) / 100) + ' LY' : '--'}</b></div>` +
         `<div class="kv"><span>CAPTAIN LOCKOUT</span><b>${state.qtdPreviewUnlocked ? 'RELEASED' : 'ENGAGED'}</b></div>` +
         `<div class="kv"><span>FLIGHT JUMP</span><b><span class="nf-badge">NON-FUNCTIONAL</span></b></div>`;
     }
-    rows += `<div class="kv"><span>DAMAGE</span><b>${100 - h}%</b></div>`;
+    rows += `<div class="kv"><span>DAMAGE</span><b data-det-dmg>${100 - h}%</b></div>`;
     if (sys.id !== 'qtd') {
-      rows += `<div class="kv"><span>CREW REPAIR</span><b>${repairStatusSummary(sys, snap)}</b></div>`;
+      rows += `<div class="kv"><span>CREW REPAIR</span><b data-det-repair>${repairStatusSummary(sys, snap)}</b></div>`;
     }
 
     let btns = '';
@@ -883,6 +913,20 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
       meter('emg-res', 'EMERGENCY MAIN BATTERY', e.emergency, emgCap, '#ffcc66', 'EU') +
       `</div>`;
 
+    const genToggleRow = (label, id, dataGenKey, statusText) => {
+      const m = ss.installed?.[id]?.mode || 'off';
+      const cond = ss.installed?.[id]?.condition ?? 100;
+      return (
+        `<div class="kv" style="align-items:center">` +
+        `<span>${label}</span>` +
+        `<span style="display:flex;align-items:center;gap:5px">` +
+        `<b data-pwr-gen="${dataGenKey}">${statusText}</b>` +
+        `<button type="button" class="lc-xs ${m === 'active' ? 'on' : ''}" data-sub-id="${id}" data-sub-mode="active" ${cond <= 0 ? 'disabled' : ''}>ON</button>` +
+        `<button type="button" class="lc-xs ${m === 'off' ? 'on' : ''}" data-sub-id="${id}" data-sub-mode="off">OFF</button>` +
+        `</span></div>`
+      );
+    };
+
     const rightCol =
       `<div class="eps-box"><div class="hd">CURRENT POWER FLOW</div>` +
       `<div class="kv"><span>GENERATION</span><b data-pwr-flow="gen">${Number(p.generated || 0).toFixed(2)} EU/s</b></div>` +
@@ -891,9 +935,9 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
       `<div class="kv"><span>UNMET DEMAND</span><b data-pwr-flow="unmet" style="color:${(p.unmet || 0) > 0.01 ? '#ff8e8e' : '#99ccff'}">${Number(p.unmet || 0).toFixed(2)} EU/s</b></div>` +
       `</div>` +
       `<div class="eps-box"><div class="hd">GENERATORS &amp; GRID STATUS</div>` +
-      `<div class="kv"><span>WARP CORE GENERATOR</span><b data-pwr-gen="main">${String(g.main || 'off').toUpperCase()}</b></div>` +
-      `<div class="kv"><span>AUX FUSION GENERATOR</span><b data-pwr-gen="aux">${String(g.auxiliary || 'off').toUpperCase()}</b></div>` +
-      `<div class="kv"><span>EPS DISTRIBUTION</span><b data-pwr-gen="eps">${String(ss.installed?.eps?.mode || 'off').toUpperCase()}</b></div>` +
+      genToggleRow('WARP CORE GENERATOR', 'warp-core', 'main', String(g.main || 'off').toUpperCase()) +
+      genToggleRow('AUX FUSION GENERATOR', 'aux-fusion', 'aux', String(g.auxiliary || 'off').toUpperCase()) +
+      genToggleRow('EPS DISTRIBUTION', 'eps', 'eps', String(ss.installed?.eps?.mode || 'off').toUpperCase()) +
       `<div class="kv"><span>REPAIR MATERIALS</span><b data-pwr-gen="mats">${repairMaterialsText(snap)}</b></div>` +
       `</div>`;
 
@@ -916,19 +960,34 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
       );
     }
 
+    const canTune = isD || sys.id !== 'qtd';
+    const tabs =
+      `<div class="tabs">` +
+      `<div class="tab ${state.tab === 'status' ? 'on' : ''}" data-tab="status">STATUS</div>` +
+      (canTune ? `<div class="tab ${state.tab === 'tune' ? 'on' : ''}" data-tab="tune">${isD ? 'TUNING & EPS' : 'EPS POWER'}</div>` : '') +
+      `<div class="tab ${state.tab === 'power' ? 'on' : ''}" data-tab="power">REACTOR / GRID</div>` +
+      (state.diag.report ? `<div class="tab ${state.tab === 'report' ? 'on' : ''}" data-tab="report">REPORT</div>` : '') +
+      `<div class="sys">${sys.name.toUpperCase()} · <span style="color:${st.c}">${st.t}</span></div>` +
+      `</div>`;
+
     if (state.tab === 'report' && state.diag.report) {
-      const r = state.diag.report;
+      const r = buildReport(snap);
+      state.diag.report = r;
       let h =
-        `<div class="tabs"><div class="tab" data-tab="status">SYSTEM</div><div class="tab" data-tab="power">REACTOR / GRID</div><div class="tab on">REPORT</div>` +
+        `<div class="tabs">` +
+        `<div class="tab" data-tab="status">STATUS</div>` +
+        (canTune ? `<div class="tab" data-tab="tune">${isD ? 'TUNING & EPS' : 'EPS POWER'}</div>` : '') +
+        `<div class="tab" data-tab="power">REACTOR / GRID</div>` +
+        `<div class="tab on" data-tab="report">REPORT</div>` +
         `<div class="sys">${r.ok}/${r.count} OPERATIONAL</div></div><div class="col" style="flex:1">`;
       if (!r.rows.length) {
         h += `<div style="padding:10px;color:#99ccff">ALL SYSTEMS OPERATIONAL. NO REPAIRS REQUIRED.</div>`;
       } else {
-        h += `<div class="rep hd"><div>DAMAGED SYSTEM</div><div>CONDITION</div><div>REPAIR</div></div>`;
+        h += `<div class="rep hd"><div>DAMAGED SYSTEM (CLICK TO INSPECT)</div><div>CONDITION</div><div>PCT</div></div>`;
         h += r.rows
           .map(
             x =>
-              `<div class="rep"><div>${x.s.name}</div>${bar(x.h)}<div class="pct">${x.h}%</div></div>`
+              `<div class="rep" data-sys="${x.s.id}"><div>${x.s.name}</div>${bar(x.h)}<div class="pct" style="color:${hcol(x.h)}">${x.h}%</div></div>`
           )
           .join('');
         h +=
@@ -937,16 +996,6 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
       }
       return h + `<div class="msg ${state.msgBad ? 'bad' : ''}">${state.msg}</div></div>`;
     }
-
-    const canTune = isD || sys.id !== 'qtd';
-    const tabs =
-      `<div class="tabs">` +
-      `<div class="tab ${state.tab === 'status' ? 'on' : ''}" data-tab="status">STATUS</div>` +
-      (canTune ? `<div class="tab ${state.tab === 'tune' ? 'on' : ''}" data-tab="tune">${isD ? 'TUNING & EPS' : 'EPS POWER'}</div>` : '') +
-      `<div class="tab ${state.tab === 'power' ? 'on' : ''}" data-tab="power">REACTOR / GRID</div>` +
-      (state.diag.report ? `<div class="tab" data-tab="report">REPORT</div>` : '') +
-      `<div class="sys">${sys.name.toUpperCase()} · <span style="color:${st.c}">${st.t}</span></div>` +
-      `</div>`;
 
     if (state.tab === 'power') {
       return tabs + powerTelemetryHTML(snap);
@@ -960,10 +1009,26 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
           `<div class="slide"><span>${l}</span><b data-val="${k}">${f(tune[sys.id][k])}</b>` +
           `<input type="range" data-tune="${k}" min="${mn}" max="${mx}" step="${st2}" value="${tune[sys.id][k]}"></div>`
       );
+      const boostPct = Math.round((tune[sys.id].boost ?? 1) * 100);
+      const boostDelta = boostPct - 100;
+      const boostNote = sys.id === 'warp'
+        ? 'SCALES WARP BOOST THRUST &amp; DRAW'
+        : sys.id === 'impulse'
+          ? 'SCALES SUBLIGHT THRUST &amp; DRAW'
+          : 'QTD CORE PREVIEW PULSE (LOCKED)';
+      const boostBox =
+        `<div class="eps-box">` +
+        `<div class="hd">DRIVE BOOST TUNING</div>` +
+        `<div class="slide"><span>BOOST OUTPUT</span><b data-boost-val="${sys.id}">${boostPct}% (${boostDelta >= 0 ? '+' : ''}${boostDelta}%)</b>` +
+        `<input type="range" data-boost="${sys.id}" min="50" max="150" step="5" value="${boostPct}"></div>` +
+        `<div class="sub-meta"><span>${boostNote}</span><button type="button" class="lc-xs" data-act="resetboost">100%</button></div>` +
+        `</div>`;
       return (
         tabs +
-        `<div class="cols tune"><div class="col">${all.join('')}<div class="btns"><button class="lc" data-act="resettune">RESET VISUAL</button></div></div>` +
-        `<div class="col">${epsControlsHTML(sys, snap)}</div>` +
+        `<div class="cols tune">` +
+        `<div class="col"><div class="eps-box"><div class="hd">CORE VISUAL TUNING</div><div class="tune-grid">${all.join('')}</div>` +
+        `<div class="btns" style="margin-top:4px"><button type="button" class="lc-xs" data-act="resettune">RESET VISUAL</button><button type="button" class="lc-xs" data-act="resetalltune">RESET ALL</button></div></div></div>` +
+        `<div class="col">${boostBox}${epsControlsHTML(sys, snap)}</div>` +
         `${canvasBox}</div>`
       );
     }
@@ -988,9 +1053,9 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
     return (
       tabs +
       `<div class="cols plain"><div class="col">` +
-      `<div class="kv"><span>STATUS</span><b style="color:${st.c}">${st.t}</b></div>` +
-      `<div class="kv"><span>CONDITION</span><b style="color:${hcol(h)}">${h}%</b></div>` +
-      `<div class="kv"><span>CREW REPAIR</span><b>${repairStatusSummary(sys, snap)}</b></div>` +
+      `<div class="kv"><span>STATUS</span><b data-det-status style="color:${st.c}">${st.t}</b></div>` +
+      `<div class="kv"><span>CONDITION</span><b data-det-cond style="color:${hcol(h)}">${h}%</b></div>` +
+      `<div class="kv"><span>CREW REPAIR</span><b data-det-repair>${repairStatusSummary(sys, snap)}</b></div>` +
       `<div style="margin:6px 0;color:#bdbdbd;font-size:11px">${sys.desc}</div>` +
       `<div class="btns">` +
       `<button class="lc ${on ? 'red' : ''}" data-act="toggle">${on ? 'TAKE OFFLINE' : 'BRING ONLINE'}</button>` +
@@ -1067,15 +1132,70 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
     }
 
     const sys = sysById(state.sel);
+    const h = conditionOf(sys, snap);
+    const pwr = powerOf(sys.id, snap);
+    const detSt = statusOf(sys, snap);
+    const boostPct = Math.round((tune[sys.id]?.boost ?? 1) * 100);
+
+    const statusEl = sensorEl.querySelector('[data-det-status]');
+    if (statusEl) { statusEl.textContent = detSt.t; statusEl.style.color = detSt.c; }
+    const condEl = sensorEl.querySelector('[data-det-cond]');
+    if (condEl) { condEl.textContent = `${h}%`; condEl.style.color = hcol(h); }
+    const dmgEl = sensorEl.querySelector('[data-det-dmg]');
+    if (dmgEl) dmgEl.textContent = `${100 - h}%`;
+    const pwrEl = sensorEl.querySelector('[data-det-pwr]');
+    if (pwrEl) pwrEl.textContent = `${pwr}%`;
+    const boostEl = sensorEl.querySelector('[data-det-boost]');
+    if (boostEl) boostEl.textContent = `${boostPct}%`;
+    const maxWEl = sensorEl.querySelector('[data-det-maxw]');
+    if (maxWEl) {
+      const maxW = pwr ? (SHIP_SPEC.minWarp + (SHIP_SPEC.maxWarp - SHIP_SPEC.minWarp) * (pwr / 100)).toFixed(2) : '--';
+      maxWEl.textContent = `${maxW}${pwr && boostPct !== 100 ? ` (${boostPct}%)` : ''}`;
+    }
+    const maxIEl = sensorEl.querySelector('[data-det-maxi]');
+    if (maxIEl) maxIEl.textContent = `${pwr ? Math.round((pwr * boostPct) / 100) : 0}%`;
+    const repEl = sensorEl.querySelector('[data-det-repair]');
+    if (repEl) repEl.textContent = repairStatusSummary(sys, snap);
+
     for (const [, storeId] of sys.subs) {
       const entry = ss.installed?.[storeId];
       if (!entry) continue;
+      const subH = Math.floor(entry.condition ?? 100);
       const delivEl = sensorEl.querySelector(`[data-eps-deliv="${storeId}"]`);
       if (delivEl) delivEl.textContent = `${Number(entry.deliveredPower ?? 0).toFixed(1)} EU/s`;
+      const epsSlider = sensorEl.querySelector(`input[data-eps-req="${storeId}"]`);
+      const epsVal = sensorEl.querySelector(`[data-eps-val="${storeId}"]`);
+      if (epsSlider && !isSliding && root.activeElement !== epsSlider) {
+        epsSlider.value = String(Number(entry.requestedPower ?? 0));
+      }
+      if (epsVal && !isSliding) {
+        epsVal.textContent = `${Number(entry.requestedPower ?? 0).toFixed(1)} EU/s`;
+      }
       const subPwrEl = sensorEl.querySelector(`[data-sub-pwr="${storeId}"]`);
       if (subPwrEl) {
         subPwrEl.textContent = `${Number(entry.deliveredPower ?? 0).toFixed(1)}/${Number(entry.requestedPower ?? 0).toFixed(1)} EU/s`;
       }
+      const subPctEl = sensorEl.querySelector(`[data-sub-pct="${storeId}"]`);
+      if (subPctEl) {
+        subPctEl.textContent = `${subH}%`;
+        subPctEl.style.color = hcol(subH);
+      }
+      const subBarEl = sensorEl.querySelector(`[data-sub-bar="${storeId}"]`);
+      if (subBarEl) {
+        subBarEl.style.width = `${subH}%`;
+        subBarEl.style.background = hcol(subH);
+      }
+    }
+
+    if (state.tab === 'report') {
+      sensorEl.querySelectorAll('.rep[data-sys]').forEach(repRow => {
+        const repSys = sysById(repRow.dataset.sys);
+        const rh = conditionOf(repSys, snap);
+        const rBar = repRow.querySelector('.bar i');
+        const rPct = repRow.querySelector('.pct');
+        if (rBar) { rBar.style.width = `${rh}%`; rBar.style.background = hcol(rh); }
+        if (rPct) { rPct.textContent = `${rh}%`; rPct.style.color = hcol(rh); }
+      });
     }
 
     if (state.tab === 'power') {
@@ -1113,6 +1233,12 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
       setGen('aux', String(g.auxiliary || 'off').toUpperCase());
       setGen('eps', String(ss.installed?.eps?.mode || 'off').toUpperCase());
       setGen('mats', repairMaterialsText(snap));
+      for (const genId of ['warp-core', 'aux-fusion', 'eps']) {
+        const gm = ss.installed?.[genId]?.mode || 'off';
+        sensorEl.querySelectorAll(`[data-sub-id="${genId}"][data-sub-mode]`).forEach(btn => {
+          btn.classList.toggle('on', btn.dataset.subMode === gm);
+        });
+      }
     }
   }
 
@@ -1136,15 +1262,13 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
     const modeKey = sys.storeIDs
       .map(id => `${snap?.shipSystems?.installed?.[id]?.mode || 'off'}:${(snap?.shipSystems?.installed?.[id]?.condition ?? 100) <= 0 ? 0 : 1}`)
       .join(',');
-    const detailSig = `${state.sel}|${state.tab}|${state.diag.running}|${state.diag.idx}|${Boolean(state.diag.report)}|${state.qtdPreviewUnlocked}|${state.msg}|${state.codeMsg}|${modeKey}`;
+    const repairKey = activeJobsFor(sys, snap).map(j => `${j.id}:${j.status}`).join(',');
+    const reportDamagedKey = state.tab === 'report'
+      ? SYS_DEF.filter(s => conditionOf(s, snap) < 100).map(s => s.id).join(',')
+      : '';
+    const detailSig = `${state.sel}|${state.tab}|${state.diag.running}|${state.diag.idx}|${Boolean(state.diag.report)}|${state.qtdPreviewUnlocked}|${state.msg}|${state.msgBad}|${state.codeMsg}|${state.codeBad}|${modeKey}|${repairKey}|${reportDamagedKey}`;
 
-    if (isSliding || (state.tab === 'power' && detailSig === renderedDetailSig)) {
-      patchLiveTelemetry(snap);
-      refreshButtons();
-      return;
-    }
-
-    if (state.tab === 'tune' && detailSig === renderedDetailSig) {
+    if (isSliding || detailSig === renderedDetailSig) {
       patchLiveTelemetry(snap);
       refreshButtons();
       return;
@@ -1357,8 +1481,9 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
     for (const id of ['warp', 'impulse', 'qtd']) {
       const locked = id === 'qtd' && !state.qtdPreviewUnlocked;
       const online = isOnline(sysById(id), snap) && !locked;
+      const boostScale = 0.65 + 0.35 * (tune[id].boost ?? 1);
       const eff = online ? 0.35 + 0.65 * (powerOf(id, snap) / 100) : 0;
-      PH[id] += dt * tune[id].speed * eff * 2.2;
+      PH[id] += dt * tune[id].speed * boostScale * eff * 2.2;
     }
 
     renderCanvas(engineCanvas, state.selected, snap);
@@ -1378,7 +1503,9 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
     if (readTimer > 0.6) {
       readTimer = 0;
       syncCompletedRepairs(snap?.shipSystems);
-      if (Object.values(snap?.shipSystems?.repairJobs || {}).some(j => j.status === 'active')) {
+      const hasActiveRepairs = Object.values(snap?.shipSystems?.repairJobs || {}).some(j => j.status === 'active');
+      if (hasActiveRepairs || hadActiveRepairs) {
+        hadActiveRepairs = hasActiveRepairs;
         renderSensor();
       }
       const load = (powerOf('warp', snap) + powerOf('impulse', snap) + powerOf('qtd', snap)) / 100;
@@ -1540,7 +1667,9 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
       if (nomBtn) {
         const id = nomBtn.dataset.epsNom;
         const nom = parseFloat(nomBtn.dataset.nomVal || '0');
+        pendingPowerRequests.delete(id);
         setSubsystemPowerRequest(id, nom);
+        pendingPowerRequests.delete(id);
         CONSOLE_SFX.select();
         const slider = sensorEl.querySelector(`input[data-eps-req="${id}"]`);
         if (slider) slider.value = String(nom);
@@ -1552,7 +1681,7 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
       if (rowEl) {
         CONSOLE_SFX.click();
         state.sel = rowEl.dataset.sys;
-        if (state.tab === 'tune' && state.sel === 'qtd' && !state.qtdPreviewUnlocked) state.tab = 'status';
+        if (state.tab === 'tune' && !sysById(state.sel).drive && state.sel === 'qtd') state.tab = 'status';
         else if (state.tab === 'report') state.tab = 'status';
         if (sysById(state.sel).drive) state.selected = state.sel;
         state.msg = '';
@@ -1587,8 +1716,35 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
       else if (act === 'repairall') dispatchRepairAll();
       else if (act === 'drill') runFaultDrill(sys);
       else if (act === 'resettune') {
+        const keepBoost = tune[state.sel].boost ?? 1.0;
+        Object.assign(tune[state.sel], CORE_DEFAULTS[state.sel], { boost: keepBoost });
+        saveTune();
+        CONSOLE_SFX.select();
+        renderedDetailSig = '';
+        renderSensor();
+      } else if (act === 'resetboost') {
+        tune[state.sel].boost = 1.0;
+        saveTune();
+        const boostTarget = state.sel === 'warp' ? 'emergency-warp-drive' : state.sel === 'impulse' ? 'impulse' : null;
+        if (boostTarget) {
+          const nom = Number(SYSTEM_CATALOG.get(boostTarget)?.nominalPower || 0);
+          pendingPowerRequests.delete(boostTarget);
+          setSubsystemPowerRequest(boostTarget, nom);
+          pendingPowerRequests.delete(boostTarget);
+        }
+        CONSOLE_SFX.select();
+        renderedDetailSig = '';
+        renderSensor();
+      } else if (act === 'resetalltune') {
         Object.assign(tune[state.sel], CORE_DEFAULTS[state.sel]);
         saveTune();
+        const boostTarget = state.sel === 'warp' ? 'emergency-warp-drive' : state.sel === 'impulse' ? 'impulse' : null;
+        if (boostTarget) {
+          const nom = Number(SYSTEM_CATALOG.get(boostTarget)?.nominalPower || 0);
+          pendingPowerRequests.delete(boostTarget);
+          setSubsystemPowerRequest(boostTarget, nom);
+          pendingPowerRequests.delete(boostTarget);
+        }
         CONSOLE_SFX.select();
         renderedDetailSig = '';
         renderSensor();
@@ -1610,6 +1766,30 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
         const def = SLIDERS.find(x => x[0] === k);
         const lab = sensorEl.querySelector('[data-val="' + k + '"]');
         if (lab && def) lab.textContent = def[5](tune[state.sel][k]);
+        return;
+      }
+      const boostDrive = e.target.dataset.boost;
+      if (boostDrive && tune[boostDrive]) {
+        const pct = Math.max(50, Math.min(150, parseFloat(e.target.value) || 100));
+        const boostVal = pct / 100;
+        tune[boostDrive].boost = boostVal;
+        saveTune();
+        const delta = Math.round(pct - 100);
+        const lab = sensorEl.querySelector(`[data-boost-val="${boostDrive}"]`);
+        if (lab) lab.textContent = `${Math.round(pct)}% (${delta >= 0 ? '+' : ''}${delta}%)`;
+
+        const boostTarget = boostDrive === 'warp' ? 'emergency-warp-drive' : boostDrive === 'impulse' ? 'impulse' : null;
+        if (boostTarget) {
+          const nom = Number(SYSTEM_CATALOG.get(boostTarget)?.nominalPower || 0);
+          const curMode = storeSnapshot()?.shipSystems?.installed?.[boostTarget]?.mode || 'off';
+          const minAllowed = curMode === 'active' ? nom : 0;
+          const scaledReq = Math.max(minAllowed, Math.round(nom * boostVal * 2) / 2);
+          setSubsystemPowerRequest(boostTarget, scaledReq);
+          const epsSlider = sensorEl.querySelector(`input[data-eps-req="${boostTarget}"]`);
+          const epsLab = sensorEl.querySelector(`[data-eps-val="${boostTarget}"]`);
+          if (epsSlider) epsSlider.value = String(scaledReq);
+          if (epsLab) epsLab.textContent = `${scaledReq.toFixed(1)} EU/s`;
+        }
         return;
       }
       const epsId = e.target.dataset.epsReq;

@@ -66,8 +66,8 @@ function def(id,name,category,power=0,mode='off',priority=50,extra={}){
   return {id,name,category,nominalPower:power,initialMode:mode,priority,...extra};
 }
 const DEFINITIONS=[
-  def('warp-core','Operating emergency warp-core assembly','engineering',0,'off',1),
-  def('aux-fusion','Auxiliary fusion generators','engineering',0,'off',2),
+  def('warp-core','Operating emergency warp-core assembly','engineering',0,'active',1),
+  def('aux-fusion','Auxiliary fusion generators','engineering',0,'active',2),
   def('eps','EPS distribution grid','engineering',0,'active',1),
   def('quantum-trajectory-drive','Quantum Trajectory Drive','propulsion',0,'disabled',90,
     {locked:true,lockReason:'Captain-disabled after arrival in Andromeda: unstable and not trusted.'}),
@@ -227,7 +227,7 @@ export function initializeShipSystems(options={}){
     resources:{antimatter:provision.antimatter,deuterium:provision.deuterium},installed,
     energy:{reserve:options.energyReserve??b.energyCapacity,emergency:options.emergencyReserve??b.emergencyCapacity,
       capacity:b.energyCapacity,emergencyCapacity:b.emergencyCapacity},
-    power:{generated:0,delivered:0,discharged:0,unmet:0},generationStatus:{main:'off',auxiliary:'off'},
+    power:{generated:0,delivered:0,discharged:0,unmet:0},generationStatus:{main:'idle-no-demand',auxiliary:'idle-no-demand'},
     shields:{raised:false,charge:0,capacity:b.shieldCapacity},incidents:{},repairJobs:{},processedImpacts:{}};
   const valid=validateShipSystemsState(initial);if(valid!==true)throw new Error(String(valid));
   ownerStore=initializeGameStore({initialState:{shipSystems:initial,cargo},bindLegacyShip:false});
@@ -275,8 +275,8 @@ export function setPowerRequest(systemID,amount,commandID){return dispatch('ship
 export function setShieldsRaised(raised,commandID){return dispatch('ship.setShieldsRaised',{raised:raised??null},commandID);}
 export function firePhasers({arrayID='phaser-1',target=null,commandID}={}){return dispatch('ship.firePhasers',{arrayID,target},commandID);}
 export function fireTorpedo({launcherID='torpedo-forward-1',target=null,commandID}={}){return dispatch('ship.fireTorpedo',{launcherID,target},commandID);}
-export function applyIncomingDamage({impactID=null,amount=null,systemID=null}={}){
-  return dispatch('ship.applyIncomingDamage',{impactID,amount,systemID},typeof impactID==='string'?'ship-impact:'+impactID:undefined);
+export function applyIncomingDamage({impactID=null,amount=null,systemID=null,bypassShields=false,internalOnly=false}={}){
+  return dispatch('ship.applyIncomingDamage',{impactID,amount,systemID,bypassShields:Boolean(bypassShields),internalOnly:Boolean(internalOnly)},typeof impactID==='string'?'ship-impact:'+impactID:undefined);
 }
 export function reportDamageIncident({incidentID=null,type=null,deck=null,location=''}={}){
   return dispatch('ship.reportDamageIncident',{incidentID,type,deck,location:String(location)});
@@ -368,13 +368,16 @@ const ACTIONS={
   'ship.applyIncomingDamage':(s,p)=>{
     if(typeof p.impactID!=='string'||!p.impactID||!nonnegative(p.amount))return fail('impact','An impact ID and nonnegative damage are required.');
     if(p.systemID!==null&&!catalog.has(p.systemID))return fail('system','Unknown impacted system.');
-    const key='impact:'+p.impactID,signature=JSON.stringify({amount:p.amount,systemID:p.systemID});
+    const key='impact:'+p.impactID,signature=JSON.stringify({amount:p.amount,systemID:p.systemID,bypassShields:Boolean(p.bypassShields),internalOnly:Boolean(p.internalOnly)});
     if(own(s.processedImpacts,key)){const old=s.processedImpacts[key];return old.signature===signature?clone(old.result):fail('impact-reused','Impact ID was reused for different damage.');}
-    const absorbed=s.shields.raised&&powered(s,'shields')?Math.min(p.amount,s.shields.charge):0;
-    s.shields.charge-=absorbed;const remaining=p.amount-absorbed;s.hull=clamp(s.hull-remaining,0,100);
+    const bypass=Boolean(p.bypassShields||p.internalOnly);
+    const absorbed=!bypass&&s.shields.raised&&powered(s,'shields')?Math.min(p.amount,s.shields.charge):0;
+    s.shields.charge-=absorbed;const remaining=p.amount-absorbed;
+    const hullDamage=p.internalOnly?0:remaining;
+    s.hull=clamp(s.hull-hullDamage,0,100);
     if(p.systemID&&remaining>0){const x=s.installed[p.systemID];x.condition=clamp(x.condition-remaining,0,100);if(x.condition===0){x.mode=catalog.get(p.systemID).locked?'disabled':'off';x.requestedPower=0;x.deliveredPower=0;if(p.systemID==='shields')s.shields.raised=false;}}
-    const event=emit(s,'ship.damage.received',{impactID:p.impactID,amount:p.amount,shieldAbsorbed:absorbed,hullDamage:remaining,systemID:p.systemID});
-    const result={ok:true,actionID:event.actionID,shieldAbsorbed:absorbed,hullDamage:remaining,hull:s.hull};s.processedImpacts[key]={signature,result:clone(result)};return result;
+    const event=emit(s,'ship.damage.received',{impactID:p.impactID,amount:p.amount,shieldAbsorbed:absorbed,hullDamage,systemID:p.systemID});
+    const result={ok:true,actionID:event.actionID,shieldAbsorbed:absorbed,hullDamage,hull:s.hull};s.processedImpacts[key]={signature,result:clone(result)};return result;
   },
   'ship.reportDamageIncident':(s,p)=>{
     if(typeof p.incidentID!=='string'||!p.incidentID||!['hull-breach','fire'].includes(p.type)||!Number.isInteger(p.deck)||p.deck<1||p.deck>5)return fail('incident','Provide an incident ID, fire or hull-breach type, and deck 1–5.');

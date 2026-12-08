@@ -186,8 +186,11 @@ export function createScienceConsole() {
   const partMap = new Map();
   let envState = { environment: 'galaxy', systemID: null };
   let lastGalaxyPos = { x: ship.x, y: ship.y };
+  let galaxyMapCanvas = null;
+  let galaxyMapSig = '';
   let onEnvChanged = null;
   let onNavChanged = null;
+  let onSceneReady = null;
 
   const st = {
     range: 25,
@@ -238,6 +241,23 @@ export function createScienceConsole() {
       el.setAttribute('fill', fillRgba || el.dataset.origFill);
       el.setAttribute('stroke', strokeRgba || el.dataset.origStroke);
     });
+  }
+
+  function ensureGalaxyMapCanvas(discoveredList) {
+    const sig = `${W}x${H}:${discoveredList.map(d => d.t?.systemID || d.systemID).join(',')}`;
+    if (galaxyMapCanvas && galaxyMapSig === sig) return galaxyMapCanvas;
+    const capFn = typeof window !== 'undefined' ? window.__andromedaCaptureGalaxyMap : null;
+    if (typeof capFn !== 'function') return null;
+    const captured = capFn({
+      width: W,
+      height: H,
+      discoveredIDs: discoveredList.map(d => d.t?.systemID || d.systemID)
+    });
+    if (captured) {
+      galaxyMapCanvas = captured;
+      galaxyMapSig = sig;
+    }
+    return galaxyMapCanvas;
   }
 
   function msg(t) {
@@ -523,23 +543,34 @@ export function createScienceConsole() {
 
   function renderLock() {
     const t = st.target;
-    let h = hd('TARGET LOCKED');
+    const modeLabel = st.mode ? `${st.mode} TELEMETRY` : 'OVERVIEW';
+    let h = hd(`TARGET LOCKED · ${modeLabel}`);
     if (t.type === 's') {
       const entry = discoveredSystems().find(d => d.systemID === t.systemID);
       if (!entry) return renderIntro();
+      const cls = getSystemClassification(entry.systemID);
       h +=
         kv('SYSTEM', entry.systemID) +
+        kv('SECTOR CONTROL', cls.label) +
         kv('STAR CLASS', entry.system.star?.type || 'G') +
-        kv('DISTANCE', `${entry.distLY.toFixed(1)} LY`) +
+        kv('DISTANCE', `${entry.distLY.toFixed(1)} LY · BRG ${entry.az}°`) +
         kv('PLANETS', entry.system.planets.length);
     } else {
       const local = currentLocalSystem();
       const p = local?.system?.planets?.[t.index];
       if (!p) return renderIntro();
+      const survey = getPlanetSurvey(t.systemID, p, t.index);
       h +=
         kv('BODY', p.name || `${t.systemID} ${t.index + 1}`) +
         kv('TYPE', p.type || 'PLANET') +
         kv('ORBIT RADIUS', `${Math.round(p.orbitRadius)} U`);
+      if (st.mode === 'GEO') {
+        h += kv('CRUST', survey.geo.crust) + kv('GRAVITY', survey.geo.gravityG);
+      } else if (st.mode === 'MET') {
+        h += kv('ATMOSPHERE', survey.met.atmosphere) + kv('TEMP', survey.met.surfaceTempK);
+      } else if (st.mode === 'BIO') {
+        h += kv('BIOSPHERE', survey.bio.status) + kv('HABITABILITY', survey.bio.habitableClass);
+      }
     }
     h += `<span class="go" data-go="scan">&#9658; RUN SENSOR SCAN</span>`;
     return h;
@@ -646,7 +677,10 @@ export function createScienceConsole() {
 
     g.fillStyle = '#b6d9f8';
     g.font = '600 9px Segoe UI, Arial';
-    g.fillText(label, x + 9, y + 3);
+    const tw = g.measureText(label).width;
+    const lx = Math.max(6, Math.min(W - tw - 6, x + 9));
+    const ly = Math.max(22, Math.min(H - 6, y + 3));
+    g.fillText(label, lx, ly);
   }
 
   function radarTargets(t) {
@@ -723,42 +757,34 @@ export function createScienceConsole() {
     const mapR = Math.max(40, Math.min(CX - 22, CY - 15));
     g.clearRect(0, 0, W, H);
 
-    bgStars.forEach(s => {
-      g.fillStyle = `rgba(210, 225, 255, ${s.a * (0.6 + 0.4 * Math.sin(t + s.p))})`;
-      g.fillRect(s.x * W, s.y * H, s.r, s.r);
-    });
-
     const list = radarTargets(t);
-    if (st.range === 25) {
-      // Scaled-down Andromeda Galaxy Map (discovered systems only)
-      const diskGrad = g.createRadialGradient(CX, CY, 0, CX, CY, mapR);
-      diskGrad.addColorStop(0, 'rgba(251, 195, 131, 0.58)');
-      diskGrad.addColorStop(0.14, 'rgba(233, 150, 141, 0.28)');
-      diskGrad.addColorStop(0.55, 'rgba(65, 115, 235, 0.14)');
-      diskGrad.addColorStop(1, 'rgba(25, 45, 110, 0.02)');
-      g.fillStyle = diskGrad;
-      g.beginPath();
-      g.arc(CX, CY, mapR, 0, Math.PI * 2);
-      g.fill();
+    const mapImg = st.range === 25 ? ensureGalaxyMapCanvas(list) : null;
 
-      // Subtle 2-arm galactic spiral guides
-      g.save();
-      g.strokeStyle = 'rgba(130, 180, 255, 0.16)';
-      g.lineWidth = 4;
-      for (let arm = 0; arm < 2; arm += 1) {
+    if (st.range !== 25 || !mapImg) {
+      bgStars.forEach(s => {
+        g.fillStyle = `rgba(210, 225, 255, ${s.a * (0.6 + 0.4 * Math.sin(t + s.p))})`;
+        g.fillRect(s.x * W, s.y * H, s.r, s.r);
+      });
+    }
+
+    if (st.range === 25) {
+      // Real Three.js overhead Andromeda Galaxy Map (discovered systems only)
+      if (mapImg) {
+        g.save();
+        g.globalAlpha = 0.94;
+        g.drawImage(mapImg, 0, 0, W, H);
+        g.restore();
+      } else {
+        const diskGrad = g.createRadialGradient(CX, CY, 0, CX, CY, mapR);
+        diskGrad.addColorStop(0, 'rgba(251, 195, 131, 0.58)');
+        diskGrad.addColorStop(0.14, 'rgba(233, 150, 141, 0.28)');
+        diskGrad.addColorStop(0.55, 'rgba(65, 115, 235, 0.14)');
+        diskGrad.addColorStop(1, 'rgba(25, 45, 110, 0.02)');
+        g.fillStyle = diskGrad;
         g.beginPath();
-        for (let step = 0; step <= 24; step += 1) {
-          const frac = 0.13 + (step / 24) * 0.85;
-          const rArm = frac * mapR;
-          const theta = arm * Math.PI + frac * 4.0;
-          const gx = CX + Math.cos(theta) * rArm;
-          const gy = CY + Math.sin(theta) * rArm;
-          if (step === 0) g.moveTo(gx, gy);
-          else g.lineTo(gx, gy);
-        }
-        g.stroke();
+        g.arc(CX, CY, mapR, 0, Math.PI * 2);
+        g.fill();
       }
-      g.restore();
 
       // Range & outer boundary circles + core exclusion zone
       g.strokeStyle = 'rgba(130, 195, 165, 0.22)';
@@ -917,7 +943,10 @@ export function createScienceConsole() {
 
       g.fillStyle = '#e2ebf4';
       g.font = '9px Segoe UI, Arial';
-      g.fillText(item.name, item.x + (item.dotR || 4) + 4, item.y - 3);
+      const tw = g.measureText(item.name).width;
+      const lx = Math.max(6, Math.min(W - tw - 6, item.x + (item.dotR || 4) + 4));
+      const ly = Math.max(24, Math.min(H - 6, item.y - 3));
+      g.fillText(item.name, lx, ly);
     });
 
     st.hover = null;
@@ -981,6 +1010,8 @@ export function createScienceConsole() {
   function setRange(v) {
     if (st.busy) { CONSOLE_SFX.deny(); return; }
     st.range = v;
+    st.scanP = 0;
+    if (pbar) pbar.style.width = '0%';
     st.target = null;
     st.stack = [];
     CONSOLE_SFX.select();
@@ -1202,6 +1233,8 @@ export function createScienceConsole() {
     onEnvChanged = e => {
       envState = e.detail || { environment: 'galaxy', systemID: null };
       st.range = envState.environment === 'solar-system' ? 5 : 25;
+      st.scanP = 0;
+      if (pbar) pbar.style.width = '0%';
       st.target = null;
       st.stack = [];
       if (visible) {
@@ -1210,13 +1243,18 @@ export function createScienceConsole() {
       }
     };
     onNavChanged = () => {
+      galaxyMapSig = '';
       if (visible) {
         refreshButtons();
         render();
       }
     };
+    onSceneReady = () => {
+      galaxyMapSig = '';
+    };
     window.addEventListener('andromeda:environment-changed', onEnvChanged);
     window.addEventListener('andromeda:navigation-change', onNavChanged);
+    window.addEventListener('andromeda:scene-ready', onSceneReady);
 
     readoutInterval = setInterval(() => {
       if (!visible) return;
@@ -1236,20 +1274,27 @@ export function createScienceConsole() {
   return {
     mount,
     inspectTarget(target) {
-      if (!target) return;
+      if (!target || st.busy) return;
       if (target.kind === 'planet' && typeof target.planetIndex === 'number') {
         st.range = 5;
+        st.scanP = 0;
+        if (pbar) pbar.style.width = '0%';
         st.target = { type: 'b', systemID: target.systemID, index: target.planetIndex };
-        st.stack = [{ type: 'b', systemID: target.systemID, index: target.planetIndex, sec: '' }];
+        st.stack = [{ type: 'b', systemID: target.systemID, index: target.planetIndex, sec: st.mode || '' }];
+        CONSOLE_SFX.textScroll();
       } else if (target.id && SYSTEM_IDS.includes(target.id)) {
         st.range = 25;
+        st.scanP = 0;
+        if (pbar) pbar.style.width = '0%';
         const isDisc = discoveredSystems().some(d => d.systemID === target.id);
         if (isDisc) {
           st.target = { type: 's', systemID: target.id };
           st.stack = [{ type: 's', systemID: target.id }];
+          CONSOLE_SFX.textScroll();
         } else {
           st.target = null;
           st.stack = [];
+          CONSOLE_SFX.deny();
           msg(`${target.id} UNDISCOVERED — APPROACH TO SCAN`);
         }
       }
@@ -1287,6 +1332,7 @@ export function createScienceConsole() {
       clearTimeout(st.hdrTimer);
       if (onEnvChanged) window.removeEventListener('andromeda:environment-changed', onEnvChanged);
       if (onNavChanged) window.removeEventListener('andromeda:navigation-change', onNavChanged);
+      if (onSceneReady) window.removeEventListener('andromeda:scene-ready', onSceneReady);
     }
   };
 }

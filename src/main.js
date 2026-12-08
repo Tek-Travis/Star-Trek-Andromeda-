@@ -1599,6 +1599,13 @@ try {
     navigation: navigation.expedition
   });
 
+  window.__andromedaCaptureGalaxyMap = options => game.captureGalaxyMap?.(options) ?? null;
+
+  window.dispatchEvent(new CustomEvent(
+    'andromeda:scene-ready',
+    { detail: { captureGalaxyMap: window.__andromedaCaptureGalaxyMap } }
+  ));
+
   // ui.js registers listeners before dynamically importing this module.
   window.dispatchEvent(new CustomEvent(
     'andromeda:game-store-ready',

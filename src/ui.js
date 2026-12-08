@@ -10,9 +10,7 @@ import { getGameStore, isGameStoreInitialized } from './gameStore.js';
 import {
   SHIP_IDENTITY,
   resupplyCargo,
-  resupplyFuel,
-  getInstalledSystemDefinitions,
-  startSystemRepair
+  resupplyFuel
 } from './ship.js';
 import {
   BRIDGE_CANDIDATES,
@@ -21,7 +19,6 @@ import {
   getCrewRoster,
   getCrewSummary,
   toggleCrewSickbay,
-  assignCrewToRepair,
   clearCrewAssignment,
   syncCompletedRepairs
 } from './crew.js';
@@ -307,7 +304,6 @@ export function createUI() {
               </dl>
               <h3>Bottom bridge stations</h3>
               <div class="sm-actions">
-                <button type="button" data-open-console="engineering">Engineering Console [2]</button>
                 <button type="button" data-open-console="tactical">Tactical Console [3]</button>
                 <button type="button" data-open-console="science">Science Console [4]</button>
               </div>
@@ -341,12 +337,8 @@ export function createUI() {
                   </div>
                 `).join('')}
               </div>
-              <h3>50-Crew Duty Roster, Sickbay (3 Beds) & Repair Dispatch</h3>
-              <p class="sm-muted">Admit injured crew to Sickbay (up to 3 beds) or dispatch skilled crewmen directly to repair any damaged ship system.</p>
-              <div class="sm-actions">
-                <label for="sm-crew-repair-target" class="sm-muted">Repair target system:</label>
-                <select id="sm-crew-repair-target"></select>
-              </div>
+              <h3>50-Crew Duty Roster & Sickbay (3 Beds)</h3>
+              <p class="sm-muted">Admit or clear injured crew from Sickbay (up to 3 beds) and manage department duty rosters. System repairs are dispatched directly from the Engineering Station [2].</p>
               <div class="sm-crew-filters" id="sm-crew-filters">
                 ${['All', 'Engineering', 'Tactical', 'Science', 'Operations', 'Medical', 'Command'].map(dept => `
                   <button type="button" data-crew-dept="${dept}" aria-pressed="${dept === 'All'}">${dept}</button>
@@ -1237,32 +1229,8 @@ export function createUI() {
       `${summary.healthy} healthy · ${summary.sickbay}/${summary.maxSickbay} Sickbay · ${summary.repairing} repairing · ${summary.idle} idle`
     );
 
-    const shipSnap = connectedStore?.getState?.()?.shipSystems;
-    const installed = shipSnap?.installed || {};
-    const defs = getInstalledSystemDefinitions().filter(d => !d.locked);
-    const damagedIds = defs.filter(d => (installed[d.id]?.condition ?? 100) < 100).map(d => d.id);
-
-    const targetSelect = $('#sm-crew-repair-target');
-    if (targetSelect) {
-      const prevVal = targetSelect.value;
-      const optSig = defs.map(d => `${d.id}:${Math.round(installed[d.id]?.condition ?? 100)}`).join('|');
-      if (targetSelect.dataset.sig !== optSig) {
-        targetSelect.dataset.sig = optSig;
-        targetSelect.innerHTML = defs.map(d => {
-          const cond = installed[d.id]?.condition;
-          const condText = Number.isFinite(cond) ? ` (${cond.toFixed(0)}%)` : '';
-          return `<option value="${escapeHTML(d.id)}">${escapeHTML(d.name)}${condText}</option>`;
-        }).join('');
-        if (prevVal && defs.some(d => d.id === prevVal)) {
-          targetSelect.value = prevVal;
-        } else if (damagedIds.length) {
-          targetSelect.value = damagedIds[0];
-        }
-      }
-    }
-
     const roster = getCrewRoster().filter(c => crewFilter === 'All' || c.dept === crewFilter);
-    const sig = JSON.stringify([crewFilter, summary, damagedIds, roster]);
+    const sig = JSON.stringify([crewFilter, summary, roster]);
     if (sig === crewSignature) return;
     crewSignature = sig;
 
@@ -1272,7 +1240,7 @@ export function createUI() {
       const seatBadge = c.bridgeSeat ? `<span class="sm-chip good">Bridge: ${escapeHTML(c.bridgeSeat)}</span>` : '';
       const sickBadge = c.sickbay ? '<span class="sm-chip bad">Sickbay</span>' : '';
       const jobBadge = c.assignment?.active
-        ? `<span class="sm-chip warn">Repairing ${escapeHTML(c.assignment.systemID)}</span>`
+        ? `<span class="sm-chip warn">Assigned: ${escapeHTML(c.assignment.systemID)}</span>`
         : '';
       return `
         <div class="sm-crew-row" data-crew-id="${escapeHTML(c.id)}">
@@ -1284,7 +1252,7 @@ export function createUI() {
             <button type="button" data-crew-sickbay="${escapeHTML(c.id)}">${c.sickbay ? 'Discharge Sickbay' : 'Admit Sickbay'}</button>
             ${c.assignment?.active
               ? `<button type="button" data-crew-standdown="${escapeHTML(c.id)}">Stand Down</button>`
-              : `<button type="button" data-crew-repair="${escapeHTML(c.id)}" ${c.sickbay ? 'disabled' : ''}>Assign Repair</button>`}
+              : ''}
           </div>
         </div>
       `;
@@ -1493,32 +1461,6 @@ export function createUI() {
       renderCrewPage();
       releaseMouseFocus(event);
       return;
-    }
-
-    const repBtn = event.target.closest('[data-crew-repair]');
-    if (repBtn) {
-      const systemID = $('#sm-crew-repair-target')?.value;
-      if (!systemID) {
-        setText('sm-crew-message', 'Select a target system first.');
-        return;
-      }
-      const assignRes = assignCrewToRepair(repBtn.dataset.crewRepair, systemID);
-      if (!assignRes.ok) {
-        setText('sm-crew-message', assignRes.message);
-        return;
-      }
-      const res = startSystemRepair({ systemID, assignmentID: assignRes.assignmentID });
-      if (!res.ok) {
-        clearCrewAssignment(repBtn.dataset.crewRepair);
-        setText('sm-crew-message', res.message || 'Repair order rejected (system may already be 100%).');
-      } else {
-        const msg = `${assignRes.crewMember.name} dispatched to repair ${systemID} (Skill Lvl ${assignRes.skillLevel}).`;
-        setText('sm-crew-message', msg);
-        report(msg, { source: 'Command Crew' });
-      }
-      crewSignature = '';
-      renderCrewPage();
-      releaseMouseFocus(event);
     }
   });
 

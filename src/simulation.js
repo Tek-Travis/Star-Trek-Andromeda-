@@ -1,6 +1,7 @@
 import { ship, keys, TILT_Y, GALAXY_RADIUS, GALAXY_SCALE } from './state.js';
 import { getAutopilotInput, updateDiscovery } from './navigation.js';
 import { CONSOLE_SFX, unlockConsoleAudio } from './consoles/lcarsHost.js';
+import { getEffectiveDriveThrustMultipliers } from './driveTuning.js';
 
 /**
  * Flight simulation - Cargo migration version + solar-system environment.
@@ -196,13 +197,17 @@ export function update(dt, options = {}) {
   }
   wasGalaxyBoosting = galaxyBoosting;
 
+  const { warpBoostMult, impulseBoostMult } = getEffectiveDriveThrustMultipliers(ship.systems);
   let thrust;
   if (inSystem) {
     thrust = BASE_THRUST * systemSpeedScale
-      * (boosting ? SYSTEM_BOOST_MULTIPLIER : 1);
+      * impulseBoostMult
+      * (boosting ? SYSTEM_BOOST_MULTIPLIER * warpBoostMult : 1);
   } else {
     // The galaxy map is GALAXY_SCALE times larger, so thrust scales with it.
-    thrust = (boosting ? GALAXY_BOOST_THRUST : BASE_THRUST) * GALAXY_SCALE;
+    thrust = (boosting
+      ? GALAXY_BOOST_THRUST * warpBoostMult
+      : BASE_THRUST * impulseBoostMult) * GALAXY_SCALE;
   }
 
   if (ax !== 0 || ay !== 0) {

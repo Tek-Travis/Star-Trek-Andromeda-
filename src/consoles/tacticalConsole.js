@@ -204,9 +204,20 @@ export function createTacticalConsole({ getStore, onReport } = {}) {
 
     if (result?.ok === false) {
       if (nextRaised && result.code === 'shields-offline') {
-        pendingShieldRaise = true;
-        CONSOLE_SFX.blip();
-        msg('SHIELD GRID ENERGIZING...');
+        const epsOn = snap.shipSystems?.installed?.eps?.mode === 'active'
+          && (snap.shipSystems?.installed?.eps?.condition ?? 0) > 0;
+        const hasGen = snap.shipSystems?.installed?.['warp-core']?.mode === 'active'
+          || snap.shipSystems?.installed?.['aux-fusion']?.mode === 'active'
+          || (snap.shipSystems?.energy?.reserve ?? 0) > 8;
+        if (!epsOn || !hasGen) {
+          pendingShieldRaise = false;
+          CONSOLE_SFX.deny();
+          msg('NO REACTOR / EPS POWER · CHECK ENGINEERING [2]');
+        } else {
+          pendingShieldRaise = true;
+          CONSOLE_SFX.blip();
+          msg('SHIELD GRID ENERGIZING...');
+        }
       } else {
         pendingShieldRaise = false;
         CONSOLE_SFX.deny();
@@ -265,6 +276,8 @@ export function createTacticalConsole({ getStore, onReport } = {}) {
       redOverlay.className = mode === 'green' ? '' : mode;
     }
 
+    msg(`${mode.toUpperCase()} ALERT`);
+
     if (!silent) {
       if (mode === 'red') {
         CONSOLE_SFX.alertRed();
@@ -279,12 +292,22 @@ export function createTacticalConsole({ getStore, onReport } = {}) {
       }
     }
 
-    msg(`${mode.toUpperCase()} ALERT`);
+    updateTelemetry();
   }
 
   function updateTelemetry() {
     let snap = storeSnapshot();
     const shieldSys = snap?.shipSystems?.installed?.shields;
+    const epsOn = snap?.shipSystems?.installed?.eps?.mode === 'active'
+      && (snap?.shipSystems?.installed?.eps?.condition ?? 0) > 0;
+    const hasGen = snap?.shipSystems?.installed?.['warp-core']?.mode === 'active'
+      || snap?.shipSystems?.installed?.['aux-fusion']?.mode === 'active'
+      || (snap?.shipSystems?.energy?.reserve ?? 0) > 8;
+
+    if (pendingShieldRaise && (shieldSys?.mode !== 'active' || !epsOn || !hasGen)) {
+      pendingShieldRaise = false;
+    }
+
     if (
       pendingShieldRaise
       && shieldSys?.mode === 'active'
@@ -351,6 +374,11 @@ export function createTacticalConsole({ getStore, onReport } = {}) {
     const tCnt = partMap.get('TORPEDO COUNT STATUS');
     if (tCnt) {
       tCnt.querySelector('.caption').textContent = `TORPEDOS ${torpCount} / 50`;
+    }
+
+    const wStat = partMap.get('WEAPON FIRE STATUS');
+    if (wStat) {
+      wStat.querySelector('.caption').textContent = st.alert === 'green' ? 'SAFE · GREEN' : `${activePhasers}A · ARMED`;
     }
   }
 
@@ -579,8 +607,15 @@ export function createTacticalConsole({ getStore, onReport } = {}) {
     bindBtn('ALERT MODE BUTTON 3', () => setAlert('green'));
 
     bindBtn('PHASER FIRE BUTTON', () => {
-      CONSOLE_SFX.phaserPreview();
       const fireL = partMap.get('WEAPON FIRE STATUS');
+      if (st.alert === 'green') {
+        CONSOLE_SFX.deny();
+        setTint(fireL, 'rgba(220, 60, 60, 0.55)', 'rgba(255, 110, 110, 0.85)');
+        setTimeout(() => setTint(fireL, null), 350);
+        msg('RAISE YELLOW OR RED ALERT TO FIRE WEAPON PREVIEW');
+        return;
+      }
+      CONSOLE_SFX.phaserPreview();
       setTint(fireL, 'rgba(255, 145, 55, 0.55)');
       setTimeout(() => setTint(fireL, null), 300);
       st.beams.push({ x: (st.tx / 100) * 890, y: (st.ty / 100) * 132, l: 12 });
@@ -589,8 +624,15 @@ export function createTacticalConsole({ getStore, onReport } = {}) {
     });
 
     bindBtn('TORPEDO FIRE BUTTON', () => {
-      CONSOLE_SFX.torpedoPreview();
       const fireL = partMap.get('WEAPON FIRE STATUS');
+      if (st.alert === 'green') {
+        CONSOLE_SFX.deny();
+        setTint(fireL, 'rgba(220, 60, 60, 0.55)', 'rgba(255, 110, 110, 0.85)');
+        setTimeout(() => setTint(fireL, null), 350);
+        msg('RAISE YELLOW OR RED ALERT TO FIRE WEAPON PREVIEW');
+        return;
+      }
+      CONSOLE_SFX.torpedoPreview();
       setTint(fireL, 'rgba(255, 145, 55, 0.55)');
       setTimeout(() => setTint(fireL, null), 300);
       st.tors.push({ x: (st.tx / 100) * 890, y: (st.ty / 100) * 132, p: 0 });
