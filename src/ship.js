@@ -66,12 +66,12 @@ function def(id,name,category,power=0,mode='off',priority=50,extra={}){
   return {id,name,category,nominalPower:power,initialMode:mode,priority,...extra};
 }
 const DEFINITIONS=[
-  def('warp-core','Operating emergency warp-core assembly','engineering',0,'active',1),
+  def('warp-core','Emergency Backup Warp Core assembly','engineering',0,'active',1),
   def('aux-fusion','Auxiliary fusion generators','engineering',0,'active',2),
   def('eps','EPS distribution grid','engineering',0,'active',1),
   def('quantum-trajectory-drive','Quantum Trajectory Drive','propulsion',0,'disabled',90,
     {locked:true,lockReason:'Captain-disabled after arrival in Andromeda: unstable and not trusted.'}),
-  def('emergency-warp-drive','Class-10 emergency warp propulsion','propulsion',25),
+  def('emergency-warp-drive','Emergency Backup Warp Core propulsion','propulsion',25),
   def('nacelle-field-generators','Variable-geometry nacelle field generators','propulsion',8),
   def('impulse','Twin fusion impulse engines','propulsion',12),
   def('rcs','Reaction control thrusters','propulsion',3),

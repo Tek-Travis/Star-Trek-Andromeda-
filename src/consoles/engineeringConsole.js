@@ -32,7 +32,7 @@ const LAYOUT = {
     { id: 'part-c77d493d-3ef8-44a9-b173-4d888d8b045a', type: 'subheader', label: 'SENSOR SCAN INFORMATION PANEL', x: 260, y: 40, width: 1010, height: 240, angle: 0, flipX: false, flipY: false, readable: true, text: 'SENSOR SCAN TARGET INFORMATION', fontSize: 15, align: 'center', colors: { fill: '#cccccc', accent: '#555555', secondary: '#cccccc', text: '#ffffff', background: '#000000', border: '#999999' } },
     { id: 'part-2c5acc8e-bf8a-480b-bbc4-c15d7fc26871', type: 'readout', label: 'NUMBER READOUT 1', x: 1795, y: 65, width: 60, height: 190, angle: 0, flipX: false, flipY: false, readable: true, text: '11023\n11402\n11781', fontSize: 15, align: 'end', colors: { fill: '#cccccc', accent: '#555555', secondary: '#cccccc', text: '#cccccc', background: '#000000', border: '#999999' } },
     { id: 'part-323de14c-ee46-413b-a348-747afb33ddb5', type: 'subheader', label: 'QUANTUM TRAJECTORY DRIVE BUTTON', x: 1535, y: 80, width: 250, height: 45, angle: 0, flipX: false, flipY: false, readable: true, text: 'QUANTUM TRAJECTORY DRIVE', fontSize: 14, align: 'center', colors: { fill: '#cccccc', accent: '#555555', secondary: '#cccccc', text: '#ffffff', background: '#000000', border: '#999999' } },
-    { id: 'part-6b72ab9a-2ce6-4113-9bda-45cae8cdcaab', type: 'subheader', label: 'WARP DRIVE BUTTON', x: 1535, y: 140, width: 250, height: 45, angle: 0, flipX: false, flipY: false, readable: true, text: 'WARP DRIVE', fontSize: 14, align: 'center', colors: { fill: '#cccccc', accent: '#555555', secondary: '#cccccc', text: '#ffffff', background: '#000000', border: '#999999' } },
+    { id: 'part-6b72ab9a-2ce6-4113-9bda-45cae8cdcaab', type: 'subheader', label: 'WARP DRIVE BUTTON', x: 1535, y: 140, width: 250, height: 45, angle: 0, flipX: false, flipY: false, readable: true, text: 'EMERGENCY BACKUP WARP CORE', fontSize: 12, align: 'center', colors: { fill: '#cccccc', accent: '#555555', secondary: '#cccccc', text: '#ffffff', background: '#000000', border: '#999999' } },
     { id: 'part-a056c60c-c212-4db2-93fc-338cca33b5c1', type: 'subheader', label: 'IMPULSE DRIVE BUTTON', x: 1535, y: 200, width: 250, height: 45, angle: 0, flipX: false, flipY: false, readable: true, text: 'IMPULSE DRIVE', fontSize: 14, align: 'center', colors: { fill: '#cccccc', accent: '#555555', secondary: '#cccccc', text: '#ffffff', background: '#000000', border: '#999999' } },
     { id: 'part-448fc7ce-66d8-4943-9188-713aaf3d9988', type: 'header', label: 'SCROLL UP BUTTON', x: 130, y: 50, width: 120, height: 40, angle: 0, flipX: false, flipY: false, readable: true, text: 'UP', fontSize: 15, align: 'center', colors: { fill: '#cccccc', accent: '#555555', secondary: '#cccccc', text: '#ffffff', background: '#000000', border: '#999999' } },
     { id: 'part-fbfc148e-7797-4e6d-9c2b-7ab34c9c9165', type: 'readout', label: 'NUMBER READOUT 2', x: 50, y: 70, width: 60, height: 190, angle: 0, flipX: false, flipY: false, readable: true, text: '11023\n11402\n11781', fontSize: 15, align: 'end', colors: { fill: '#cccccc', accent: '#555555', secondary: '#cccccc', text: '#cccccc', background: '#000000', border: '#999999' } },
@@ -56,11 +56,10 @@ const SHIP_SPEC = {
 const GROUPS = ['PROPULSION', 'POWER & EPS', 'DEFENSE & WEAPONS', 'SUPPORT & CREW', 'SENSORS & COMMAND'];
 
 const SYS_DEF = [
-  { id: 'warp', name: 'Emergency Warp Drive', group: 0, drive: true, storeIDs: ['emergency-warp-drive', 'nacelle-field-generators'], toggleIDs: ['emergency-warp-drive', 'nacelle-field-generators'], desc: 'Class-10 emergency warp propulsion & variable-geometry nacelle coils.', subs: [['Emergency Warp', 'emergency-warp-drive'], ['Nacelle Coils', 'nacelle-field-generators']] },
+  { id: 'warp', name: 'Emergency Backup Warp Core', group: 0, drive: true, storeIDs: ['warp-core', 'emergency-warp-drive', 'nacelle-field-generators'], toggleIDs: ['warp-core', 'emergency-warp-drive', 'nacelle-field-generators'], desc: 'Single Emergency Backup Warp Core generating primary EPS power and interstellar warp propulsion.', subs: [['Backup Warp Core', 'warp-core'], ['Warp Propulsion', 'emergency-warp-drive'], ['Nacelle Coils', 'nacelle-field-generators']] },
   { id: 'impulse', name: 'Impulse Drive', group: 0, drive: true, storeIDs: ['impulse', 'rcs'], toggleIDs: ['impulse', 'rcs'], desc: 'Twin fusion impulse engines and reaction control thrusters.', subs: [['Impulse Engines', 'impulse'], ['RCS Thrusters', 'rcs']] },
   { id: 'qtd', name: 'Quantum Trajectory Drive', group: 0, drive: true, storeIDs: ['quantum-trajectory-drive'], toggleIDs: [], desc: 'Experimental quantum jump drive. Captain lockout engaged in Andromeda.', subs: [['Quantum Core', 'quantum-trajectory-drive']] },
   { id: 'deflector', name: 'Navigational Deflector', group: 0, storeIDs: ['navigational-deflector'], toggleIDs: ['navigational-deflector'], desc: 'Clears interstellar debris and dust ahead of the vessel.', subs: [['Deflector Dish', 'navigational-deflector']] },
-  { id: 'warpcore', name: 'Main Warp Core Reactor', group: 1, storeIDs: ['warp-core'], toggleIDs: ['warp-core'], desc: 'Matter/antimatter primary power generator feeding the EPS grid.', subs: [['Warp Core Generator', 'warp-core']] },
   { id: 'eps', name: 'EPS Power Grid', group: 1, storeIDs: ['eps'], toggleIDs: ['eps'], desc: 'Electro-plasma distribution grid and reserve routing.', subs: [['Primary EPS Grid', 'eps']] },
   { id: 'fusion', name: 'Fusion Reactors', group: 1, storeIDs: ['aux-fusion'], toggleIDs: ['aux-fusion'], desc: 'Auxiliary deuterium fusion generators.', subs: [['Aux Fusion', 'aux-fusion']] },
   { id: 'shields', name: 'Deflector Shields', group: 2, storeIDs: ['shields'], toggleIDs: ['shields'], desc: 'Ship-wide regenerative deflector shield grid.', subs: [['Shield Grid', 'shields']] },
@@ -859,10 +858,22 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
         return `<div class="eps-box"><div class="hd">${label.toUpperCase()}</div><div class="kv"><span>EPS CONTROL</span><b style="color:#ff8a8a">LOCKED OUT</b></div></div>`;
       }
       const nom = Number(def.nominalPower || 0);
+      const mode = entry?.mode || 'off';
+      if (nom <= 0) {
+        const cond = Math.floor(entry?.condition ?? 100);
+        return (
+          `<div class="eps-box" data-eps-box="${storeId}">` +
+          `<div class="hd">${label.toUpperCase()} · ${mode.toUpperCase()}</div>` +
+          `<div class="kv"><span>CORE OUTPUT</span><b>${mode === 'active' ? 'SUPPLYING EPS GRID' : 'OFFLINE'} (${cond}%)</b></div>` +
+          `<div class="btns" style="margin-top:3px">` +
+          `<button type="button" class="lc-xs ${mode === 'active' ? 'on' : ''}" data-sub-id="${storeId}" data-sub-mode="active" ${cond <= 0 ? 'disabled' : ''}>ON</button>` +
+          `<button type="button" class="lc-xs ${mode === 'off' ? 'on' : ''}" data-sub-id="${storeId}" data-sub-mode="off">OFF</button>` +
+          `</div></div>`
+        );
+      }
       const maxP = Math.max(10, nom * 4);
       const req = Number(entry?.requestedPower ?? 0);
       const deliv = Number(entry?.deliveredPower ?? 0);
-      const mode = entry?.mode || 'off';
       const minAllowed = mode === 'active' ? nom : 0;
       const clampedReq = Math.max(minAllowed, Math.min(maxP, req));
       return (
@@ -935,7 +946,7 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
       `<div class="kv"><span>UNMET DEMAND</span><b data-pwr-flow="unmet" style="color:${(p.unmet || 0) > 0.01 ? '#ff8e8e' : '#99ccff'}">${Number(p.unmet || 0).toFixed(2)} EU/s</b></div>` +
       `</div>` +
       `<div class="eps-box"><div class="hd">GENERATORS &amp; GRID STATUS</div>` +
-      genToggleRow('WARP CORE GENERATOR', 'warp-core', 'main', String(g.main || 'off').toUpperCase()) +
+      genToggleRow('EMERGENCY BACKUP WARP CORE', 'warp-core', 'main', String(g.main || 'off').toUpperCase()) +
       genToggleRow('AUX FUSION GENERATOR', 'aux-fusion', 'aux', String(g.auxiliary || 'off').toUpperCase()) +
       genToggleRow('EPS DISTRIBUTION', 'eps', 'eps', String(ss.installed?.eps?.mode || 'off').toUpperCase()) +
       `<div class="kv"><span>REPAIR MATERIALS</span><b data-pwr-gen="mats">${repairMaterialsText(snap)}</b></div>` +
@@ -1098,7 +1109,7 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
       el.classList.toggle('offline', !locked && !online);
       const cap = el.querySelector('.caption');
       const base = {
-        warp: 'WARP DRIVE',
+        warp: 'EMERGENCY BACKUP WARP CORE',
         impulse: 'IMPULSE DRIVE',
         qtd: 'QUANTUM TRAJECTORY DRIVE'
       }[k];
@@ -1493,7 +1504,7 @@ export function createEngineeringConsole({ getStore, onReport } = {}) {
     const locked = state.selected === 'qtd' && !state.qtdPreviewUnlocked;
     const online = isOnline(sysById(state.selected), snap) && !locked;
     const nm = {
-      warp: 'WARP CORE',
+      warp: 'EMERGENCY BACKUP WARP CORE',
       impulse: 'IMPULSE DRIVE',
       qtd: 'QUANTUM TRAJECTORY CORE'
     }[state.selected];

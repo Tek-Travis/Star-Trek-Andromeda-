@@ -142,25 +142,41 @@ export function createTacticalConsole({ getStore, onReport } = {}) {
       }
       #${ALERT_OVERLAY_ID}.red {
         display: block;
-        animation: andromedaRedAlert 1.15s infinite;
+        background: rgba(255, 0, 0, 0.03);
+        box-shadow: inset 0 0 64px 12px rgba(220, 20, 20, 0.52);
+        animation: andromedaRedAlert 0.9s 1 forwards;
       }
       #${ALERT_OVERLAY_ID}.yellow {
         display: block;
-        box-shadow: inset 0 0 42px 8px rgba(255, 204, 0, 0.45);
-        animation: andromedaYellowAlert 2s infinite;
+        background: rgba(255, 195, 0, 0.02);
+        box-shadow: inset 0 0 46px 9px rgba(255, 204, 0, 0.42);
+        animation: andromedaYellowAlert 0.9s 1 forwards;
       }
       @keyframes andromedaRedAlert {
-        0%, 100% {
-          background: rgba(255, 0, 0, 0);
-          box-shadow: inset 0 0 56px 10px rgba(220, 20, 20, 0.55);
+        0% {
+          background: rgba(255, 0, 0, 0.2);
+          box-shadow: inset 0 0 118px 28px rgba(255, 25, 25, 0.9);
         }
-        50% {
-          background: rgba(255, 0, 0, 0.14);
-          box-shadow: inset 0 0 110px 26px rgba(255, 25, 25, 0.85);
+        100% {
+          background: rgba(255, 0, 0, 0.03);
+          box-shadow: inset 0 0 64px 12px rgba(220, 20, 20, 0.52);
         }
       }
       @keyframes andromedaYellowAlert {
-        50% { opacity: 0.45; }
+        0% {
+          background: rgba(255, 204, 0, 0.16);
+          box-shadow: inset 0 0 92px 20px rgba(255, 210, 40, 0.84);
+        }
+        100% {
+          background: rgba(255, 195, 0, 0.02);
+          box-shadow: inset 0 0 46px 9px rgba(255, 204, 0, 0.42);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #${ALERT_OVERLAY_ID}.red,
+        #${ALERT_OVERLAY_ID}.yellow {
+          animation: none;
+        }
       }
     `;
     document.head.appendChild(alertStyle);
@@ -168,6 +184,54 @@ export function createTacticalConsole({ getStore, onReport } = {}) {
     redOverlay = document.createElement('div');
     redOverlay.id = ALERT_OVERLAY_ID;
     document.body.appendChild(redOverlay);
+  }
+
+  function ensureAlertCombatReadiness() {
+    const store = getStore?.();
+    let snap = storeSnapshot();
+    if (!store || !snap) return { autoStarted: false, shieldsRaised: false };
+
+    const installed = snap.shipSystems?.installed || {};
+    let autoStarted = false;
+    const combatSystems = [
+      'warp-core',
+      'aux-fusion',
+      'eps',
+      'emergency-warp-drive',
+      'nacelle-field-generators',
+      'impulse',
+      'shields'
+    ];
+
+    for (const systemID of combatSystems) {
+      const entry = installed[systemID];
+      if (!entry || entry.condition <= 0 || entry.mode === 'active') continue;
+      const res = store.dispatch({
+        type: 'ship.setSystemMode',
+        payload: { systemID, mode: 'active' }
+      });
+      if (res?.ok !== false) {
+        autoStarted = true;
+      }
+    }
+
+    snap = storeSnapshot();
+    let shieldsRaised = Boolean(snap?.shipSystems?.shields?.raised);
+    if (!shieldsRaised) {
+      const raiseRes = store.dispatch({
+        type: 'ship.setShieldsRaised',
+        payload: { raised: true }
+      });
+      if (raiseRes?.ok) {
+        pendingShieldRaise = false;
+        shieldsRaised = true;
+        CONSOLE_SFX.shieldsUp();
+      } else if (raiseRes?.code === 'shields-offline') {
+        pendingShieldRaise = true;
+      }
+    }
+
+    return { autoStarted, shieldsRaised };
   }
 
   function toggleShields(forceOn = null) {
@@ -233,6 +297,8 @@ export function createTacticalConsole({ getStore, onReport } = {}) {
   }
 
   function setAlert(mode, silent = false) {
+    const prevMode = st.alert;
+    const modeChanged = prevMode !== mode;
     st.alert = mode;
 
     const btnColors = {
@@ -272,24 +338,32 @@ export function createTacticalConsole({ getStore, onReport } = {}) {
       aStat.querySelector('.caption').textContent = `ALERT MODE\n${mode.toUpperCase()}`;
     }
 
-    if (redOverlay) {
-      redOverlay.className = mode === 'green' ? '' : mode;
+    if (redOverlay && modeChanged) {
+      redOverlay.className = '';
+      if (mode !== 'green') {
+        void redOverlay.offsetWidth;
+        redOverlay.className = mode;
+      }
     }
 
-    msg(`${mode.toUpperCase()} ALERT`);
-
     if (!silent) {
-      if (mode === 'red') {
-        CONSOLE_SFX.alertRed();
-        const snap = storeSnapshot();
-        if (snap && !snap.shipSystems?.shields?.raised) {
-          toggleShields(true);
-        }
-      } else if (mode === 'yellow') {
-        CONSOLE_SFX.alertYellow();
-      } else {
-        CONSOLE_SFX.alertGreen();
+      if (modeChanged) {
+        if (mode === 'red') CONSOLE_SFX.alertRed();
+        else if (mode === 'yellow') CONSOLE_SFX.alertYellow();
+        else CONSOLE_SFX.alertGreen();
       }
+      if (mode === 'red' || mode === 'yellow') {
+        const { autoStarted } = ensureAlertCombatReadiness();
+        msg(
+          autoStarted
+            ? `${mode.toUpperCase()} ALERT · REACTORS, ENGINES & SHIELDS ONLINE`
+            : `${mode.toUpperCase()} ALERT · SHIELDS UP`
+        );
+      } else {
+        msg('GREEN ALERT');
+      }
+    } else {
+      msg(`${mode.toUpperCase()} ALERT`);
     }
 
     updateTelemetry();

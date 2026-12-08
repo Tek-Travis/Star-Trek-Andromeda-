@@ -64,7 +64,6 @@ export const BASE_TERMINAL_SPEED = 500 / 2.4;
 
 const BASE_THRUST = 500;
 const GALAXY_BOOST_THRUST = 10000;
-const SYSTEM_BOOST_MULTIPLIER = 3;
 const SPEED_SCALE_SECONDS = 1;
 const MIN_SPEED_SCALE = 1e-3;
 const MAX_SPEED_SCALE = 1e3;
@@ -72,6 +71,7 @@ const MAX_SPEED_SCALE = 1e3;
 let systemSpeedScale = 1;
 let systemSpeedScaleReady = false;
 let wasGalaxyBoosting = false;
+let wasBlockedSystemWarp = false;
 
 export function getSystemSpeedScale() {
   return systemSpeedScale;
@@ -82,6 +82,7 @@ export function getSystemSpeedScale() {
 export function resetSystemSpeedScale() {
   systemSpeedScale = 1;
   systemSpeedScaleReady = false;
+  wasBlockedSystemWarp = false;
 }
 
 // Retained for compatibility with old imports. No station docking is supported.
@@ -186,23 +187,30 @@ export function update(dt, options = {}) {
     ay /= length;
   }
 
-  const boosting = Boolean(!automaticFlight
+  const shiftPressed = Boolean(!automaticFlight
     && (keys.ShiftLeft || keys.ShiftRight)
     && (ax !== 0 || ay !== 0));
 
-  const galaxyBoosting = boosting && !inSystem;
-  if (galaxyBoosting && !wasGalaxyBoosting) {
+  if (inSystem && shiftPressed) {
+    if (!wasBlockedSystemWarp) {
+      wasBlockedSystemWarp = true;
+      showToast('Warp drives are offline inside solar systems — Impulse only.');
+    }
+  } else {
+    wasBlockedSystemWarp = false;
+  }
+
+  const boosting = Boolean(!inSystem && shiftPressed);
+  if (boosting && !wasGalaxyBoosting) {
     unlockConsoleAudio();
     CONSOLE_SFX.warp();
   }
-  wasGalaxyBoosting = galaxyBoosting;
+  wasGalaxyBoosting = boosting;
 
   const { warpBoostMult, impulseBoostMult } = getEffectiveDriveThrustMultipliers(ship.systems);
   let thrust;
   if (inSystem) {
-    thrust = BASE_THRUST * systemSpeedScale
-      * impulseBoostMult
-      * (boosting ? SYSTEM_BOOST_MULTIPLIER * warpBoostMult : 1);
+    thrust = BASE_THRUST * systemSpeedScale * impulseBoostMult;
   } else {
     // The galaxy map is GALAXY_SCALE times larger, so thrust scales with it.
     thrust = (boosting

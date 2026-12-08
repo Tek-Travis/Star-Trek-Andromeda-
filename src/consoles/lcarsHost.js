@@ -29,7 +29,6 @@ export const MP3_ASSETS = Object.freeze({
   yellowAlert: assetUrl('YELLOW_ALERT_c9e64823.mp3')
 });
 
-let audioCtx = null;
 let audioUnlocked = false;
 let muted = false;
 let preloaded = false;
@@ -110,6 +109,7 @@ function playMp3(key, { volume = 0.65, cooldownMs = 0, singleChannel = null } = 
 
     const template = audioTemplates.get(key);
     const player = template ? template.cloneNode() : new Audio(src);
+    player.loop = false;
     player.volume = Math.max(0, Math.min(1, volume));
     activePlayers.add(player);
 
@@ -162,17 +162,6 @@ export function unlockConsoleAudio() {
   audioUnlocked = true;
   if (muted) return;
   preloadMp3Bank();
-  if (typeof window === 'undefined') return;
-  try {
-    const AudioCtor = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtor) return;
-    if (!audioCtx) audioCtx = new AudioCtor();
-    if (audioCtx.state === 'suspended') {
-      audioCtx.resume().catch(() => {});
-    }
-  } catch {
-    // Ignore audio context restriction errors.
-  }
 }
 
 if (typeof window !== 'undefined') {
@@ -181,96 +170,46 @@ if (typeof window !== 'undefined') {
   window.addEventListener('keydown', autoUnlock, { once: true, capture: true });
 }
 
-function osc(type, f1, f2, dur, vol, delay = 0) {
-  if (muted || !audioUnlocked || !audioCtx) return;
-  try {
-    const t = audioCtx.currentTime + delay;
-    const o = audioCtx.createOscillator();
-    const g = audioCtx.createGain();
-    o.type = type;
-    o.frequency.setValueAtTime(f1, t);
-    o.frequency.exponentialRampToValueAtTime(Math.max(f2, 1), t + dur);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g).connect(audioCtx.destination);
-    o.start(t);
-    o.stop(t + dur + 0.05);
-  } catch {
-    // Ignore WebAudio scheduling errors.
-  }
-}
-
 export const CONSOLE_SFX = {
   blip: () => {
-    if (!playMp3('select', { volume: 0.35, cooldownMs: 70 })) {
-      osc('sine', 1400, 1400, 0.08, 0.08);
-    }
+    playMp3('select', { volume: 0.35, cooldownMs: 70 });
   },
   click: () => {
-    if (!playMp3('select', { volume: 0.48, cooldownMs: 65 })) {
-      osc('square', 900, 600, 0.05, 0.05);
-    }
+    playMp3('select', { volume: 0.48, cooldownMs: 65 });
   },
   select: () => {
-    if (!playMp3('select', { volume: 0.62, cooldownMs: 60 })) {
-      osc('sine', 700, 1100, 0.1, 0.1);
-      osc('sine', 1100, 1500, 0.1, 0.08, 0.09);
-    }
+    playMp3('select', { volume: 0.62, cooldownMs: 60 });
   },
   deny: () => {
-    osc('square', 220, 200, 0.18, 0.12);
-    osc('square', 220, 200, 0.18, 0.12, 0.22);
+    playMp3('select', { volume: 0.55, cooldownMs: 140 });
   },
   scanStart: () => {
-    if (!playMp3('scanProcessing', { volume: 0.72, cooldownMs: 350, singleChannel: 'scan' })) {
-      osc('sawtooth', 200, 1600, 0.5, 0.08);
-      osc('sine', 400, 2000, 0.5, 0.08);
-    }
+    playMp3('scanProcessing', { volume: 0.72, cooldownMs: 350, singleChannel: 'scan' });
   },
-  scanTick: () => {
-    if (!currentScanAudio) {
-      osc('sine', 800 + Math.random() * 1800, 800 + Math.random() * 1800, 0.05, 0.04);
-    }
-  },
+  scanTick: () => {},
   scanDone: () => {
-    if (!playMp3('textScroll', { volume: 0.65, cooldownMs: 300, singleChannel: 'text' })) {
-      osc('sine', 880, 880, 0.15, 0.12);
-      osc('sine', 1320, 1320, 0.15, 0.12, 0.15);
-      osc('sine', 1760, 1760, 0.3, 0.12, 0.3);
-    }
+    playMp3('textScroll', { volume: 0.65, cooldownMs: 300, singleChannel: 'text' });
   },
   textScroll: () => {
     playMp3('textScroll', { volume: 0.52, cooldownMs: 550, singleChannel: 'text' });
   },
   shieldsUp: () => {
-    if (!playMp3('shieldsPower', { volume: 0.78, cooldownMs: 250 })) {
-      osc('sine', 100, 900, 0.9, 0.18);
-      osc('triangle', 150, 1200, 0.9, 0.08);
-    }
+    playMp3('shieldsPower', { volume: 0.78, cooldownMs: 250 });
   },
-  shieldsDown: () => osc('sine', 900, 80, 0.7, 0.14),
+  shieldsDown: () => {
+    playMp3('shieldsPower', { volume: 0.52, cooldownMs: 250 });
+  },
   alertGreen: () => {
     if (currentAlertAudio) {
       stopManagedAudio(currentAlertAudio);
       currentAlertAudio = null;
     }
-    osc('sine', 660, 660, 0.18, 0.11);
-    osc('sine', 880, 880, 0.25, 0.11, 0.16);
   },
   alertYellow: () => {
-    if (!playMp3('yellowAlert', { volume: 0.75, cooldownMs: 250, singleChannel: 'alert' })) {
-      for (let i = 0; i < 3; i += 1) {
-        osc('square', 880, 880, 0.14, 0.07, i * 0.28);
-      }
-    }
+    playMp3('yellowAlert', { volume: 0.75, cooldownMs: 250, singleChannel: 'alert' });
   },
   alertRed: () => {
-    if (!playMp3('redAlert', { volume: 0.8, cooldownMs: 250, singleChannel: 'alert' })) {
-      for (let i = 0; i < 4; i += 1) {
-        osc('sawtooth', 500, 900, 0.4, 0.11, i * 0.48);
-      }
-    }
+    playMp3('redAlert', { volume: 0.8, cooldownMs: 250, singleChannel: 'alert' });
   },
   warp: () => {
     playMp3('warp', { volume: 0.75, cooldownMs: 2400 });
@@ -279,15 +218,10 @@ export const CONSOLE_SFX = {
     playMp3('transporter', { volume: 0.78, cooldownMs: 400 });
   },
   phaserPreview: () => {
-    if (!playMp3('phaserFire', { volume: 0.72, cooldownMs: 120 })) {
-      osc('sawtooth', 2400, 500, 0.4, 0.12);
-      osc('square', 1800, 300, 0.45, 0.06);
-    }
+    playMp3('phaserFire', { volume: 0.72, cooldownMs: 120 });
   },
   torpedoPreview: () => {
-    if (!playMp3('torpedoFire', { volume: 0.76, cooldownMs: 140 })) {
-      osc('sine', 160, 30, 0.6, 0.28);
-    }
+    playMp3('torpedoFire', { volume: 0.76, cooldownMs: 140 });
   },
   torpedoImpact: () => {
     playMp3('torpedoImpact', { volume: 0.75, cooldownMs: 120 });

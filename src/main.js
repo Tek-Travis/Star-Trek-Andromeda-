@@ -608,8 +608,8 @@ function navigateToPlanet(id) {
 
   systemCourse = { planetID: id, mode: 'approach', orbit: null };
   unlockConsoleAudio();
-  CONSOLE_SFX.warp();
-  showToast(`Course set: ${planet.name}.`);
+  CONSOLE_SFX.select();
+  showToast(`Course set: ${planet.name} (Impulse).`);
 
   return true;
 }

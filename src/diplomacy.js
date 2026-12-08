@@ -4,7 +4,7 @@
  */
 
 import { ANDROMEDA_RACES, getSystemFaction, getFactionHomeSystem } from './andromedaData.js';
-import { isConsoleMuted } from './consoles/lcarsHost.js';
+import { speakTextWithSettings } from './voiceSettings.js';
 
 const DIPLO_STORAGE_KEY = 'andromeda.diplomacy.v1';
 const STARTING_CREDITS = 1500;
@@ -181,19 +181,8 @@ export function recordScienceScan(targetKey, label) {
 }
 
 export function speakLeaderLine(raceId, text) {
-  if (isConsoleMuted()) return;
-  try {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    const race = ANDROMEDA_RACES.find(r => r.id === raceId);
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(String(text));
-    utter.pitch = race?.voice?.pitch ?? 1;
-    utter.rate = race?.voice?.rate ?? 1;
-    utter.volume = 0.65;
-    window.speechSynthesis.speak(utter);
-  } catch {
-    // Ignore browser speech synthesis restrictions.
-  }
+  const race = ANDROMEDA_RACES.find(r => r.id === raceId);
+  speakTextWithSettings(text, { raceId, raceVoice: race?.voice || null });
 }
 
 export function buildHailSession(systemID) {

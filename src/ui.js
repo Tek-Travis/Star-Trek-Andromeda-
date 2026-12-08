@@ -22,7 +22,18 @@ import {
   clearCrewAssignment,
   syncCompletedRepairs
 } from './crew.js';
-import { getSystemFaction } from './andromedaData.js';
+import { ANDROMEDA_RACES, getSystemFaction } from './andromedaData.js';
+import {
+  getVoiceSettings,
+  saveVoiceSettings,
+  setFactionVoiceOverride,
+  clearFactionVoiceOverride,
+  resetVoiceSettings,
+  listAvailableVoices,
+  onVoicesChanged,
+  stopSpeaking,
+  speakTextWithSettings
+} from './voiceSettings.js';
 import {
   getAllRaceStatuses,
   getTradeCredits,
@@ -208,6 +219,16 @@ export function createUI() {
     #hud.ae-management .sm-chip.good{border-color:rgba(153,204,255,.65);color:#cfe9ff;background:rgba(153,204,255,.14)}
     #hud.ae-management .sm-chip.bad{border-color:rgba(255,95,95,.65);color:#ffb3b3;background:rgba(210,10,21,.18)}
     #hud.ae-management .sm-status-msg{min-height:18px;font-size:12px;color:#99ccff;margin:6px 0}
+    #hud.ae-management .sm-tts-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin:10px 0}
+    #hud.ae-management .sm-tts-ctrl{display:flex;flex-direction:column;gap:5px}
+    #hud.ae-management .sm-tts-ctrl label{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:#d0d0d0}
+    #hud.ae-management .sm-tts-val{font-family:monospace;font-variant-numeric:tabular-nums;color:#fff}
+    #hud.ae-management .sm-tts-faction-card{padding:10px 12px;border:1px solid #ffffff24;border-radius:7px;background:#ffffff06;display:flex;flex-direction:column;gap:8px}
+    #hud.ae-management .sm-tts-faction-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
+    #hud.ae-management .sm-tts-faction-controls{display:grid;grid-template-columns:minmax(150px,1.2fr) repeat(2,minmax(130px,1fr));gap:10px;align-items:end}
+    @media(max-width:650px){
+      #hud.ae-management .sm-tts-faction-controls{grid-template-columns:1fr}
+    }
     @media(max-width:650px){
       #hud.ae-management #ship-management{padding:10px}
       #hud.ae-management .sm-window{height:92vh;height:92dvh}
@@ -282,7 +303,7 @@ export function createUI() {
           <div class="sm-pages">
             ${page('overview', `
               <h2>Captain’s Command Overview</h2>
-              <p class="sm-muted">${escapeHTML(SHIP_IDENTITY.name)} (${escapeHTML(SHIP_IDENTITY.registry)}) — ${escapeHTML(SHIP_IDENTITY.classification)}. Powered by Emergency Warp + Twin Impulse Engines; QTD remains locked under Captain code <code>ALPHA8978</code>.</p>
+              <p class="sm-muted">${escapeHTML(SHIP_IDENTITY.name)} (${escapeHTML(SHIP_IDENTITY.registry)}) — ${escapeHTML(SHIP_IDENTITY.classification)}. Powered by Emergency Backup Warp Core + Twin Impulse Engines; QTD remains locked under Captain code <code>ALPHA8978</code>.</p>
               <div id="ship-panel">
                 <div class="bar-row">
                   <div class="bar-label"><span>Hull integrity</span><span id="ui-hull-txt">—</span></div>
@@ -431,6 +452,41 @@ export function createUI() {
               </div>
               <p class="sm-muted">Controls bridge sound effects (Warp, Scans, Alerts, Shields, Transporters, Weapons, and UI selection cues) across stations and flight.</p>
 
+              <h3>Text-to-Voice (Subspace Hails)</h3>
+              <p class="sm-muted">Customize browser speech synthesis for incoming alien hails and first-contact transmissions. Changes apply immediately and persist locally.</p>
+              <div class="sm-card" id="sm-tts-global-card">
+                <div class="sm-actions">
+                  <button type="button" id="sm-tts-toggle">Text-to-Voice: Enabled</button>
+                  <button type="button" id="sm-tts-test">Test Voice</button>
+                  <button type="button" id="sm-tts-reset">Reset Voice Defaults</button>
+                </div>
+                <div class="sm-tts-grid">
+                  <div class="sm-tts-ctrl">
+                    <label for="sm-tts-voice"><span>Default Voice</span></label>
+                    <select id="sm-tts-voice" aria-label="Default Text-to-Voice browser voice">
+                      <option value="">Browser Default Voice</option>
+                    </select>
+                  </div>
+                  <div class="sm-tts-ctrl">
+                    <label for="sm-tts-rate"><span>Global Rate</span><span id="sm-tts-rate-val" class="sm-tts-val">1.00x</span></label>
+                    <input type="range" id="sm-tts-rate" min="0.5" max="1.8" step="0.05" value="1">
+                  </div>
+                  <div class="sm-tts-ctrl">
+                    <label for="sm-tts-pitch"><span>Global Pitch</span><span id="sm-tts-pitch-val" class="sm-tts-val">1.00x</span></label>
+                    <input type="range" id="sm-tts-pitch" min="0.5" max="1.6" step="0.05" value="1">
+                  </div>
+                  <div class="sm-tts-ctrl">
+                    <label for="sm-tts-volume"><span>Volume</span><span id="sm-tts-volume-val" class="sm-tts-val">70%</span></label>
+                    <input type="range" id="sm-tts-volume" min="0" max="1" step="0.05" value="0.7">
+                  </div>
+                </div>
+                <p id="sm-tts-message" class="sm-status-msg" role="status"></p>
+                <details id="sm-tts-factions-wrap">
+                  <summary>Per-Faction Voice Overrides (10 Andromeda Civilizations)</summary>
+                  <div id="sm-tts-factions" class="sm-list"></div>
+                </details>
+              </div>
+
               <h3>Save and load expedition</h3>
               <p class="sm-muted">One browser-local slot. Saves include managed ship systems, Cargo, recorded store history, flight, scan timing, personnel totals, navigation discoveries, and the active course. No automatic saving or loading.</p>
               <p id="sm-save-connection" class="sm-muted" role="status">Expedition save/load is waiting for startup.</p>
@@ -509,6 +565,7 @@ export function createUI() {
   let diploSignature = '';
   let repSignature = '';
   let tradeSignature = '';
+  let ttsSignature = '';
 
   const connOverlays = createConnOverlays({
     onApproach(target) {
@@ -1216,6 +1273,7 @@ export function createUI() {
     if (active === 'diplomacy') renderDiplomacyPage();
     if (active === 'reputation') renderReputationPage();
     if (active === 'trade') renderTradePage();
+    if (active === 'settings') renderTtsSettings();
     syncBridgeSeatsUI();
     syncAudioButton();
     refreshSaveControls();
@@ -1410,6 +1468,104 @@ export function createUI() {
     }
   }
 
+  function renderTtsSettings(force = false) {
+    if (disposed) return;
+    const cfg = getVoiceSettings();
+    const voices = listAvailableVoices();
+    const voiceKey = voices.map(v => `${v.voiceURI}|${v.name}|${v.lang}`).join(';');
+    const sig = JSON.stringify([cfg, voiceKey]);
+    if (!force && sig === ttsSignature) return;
+    ttsSignature = sig;
+
+    const toggleBtn = $('#sm-tts-toggle');
+    if (toggleBtn) {
+      toggleBtn.textContent = cfg.enabled
+        ? 'Text-to-Voice: Enabled'
+        : 'Text-to-Voice: Disabled';
+    }
+
+    const globalVoiceSel = $('#sm-tts-voice');
+    if (globalVoiceSel) {
+      const optionsHTML = [
+        '<option value="">Browser Default Voice</option>',
+        ...voices.map(v => {
+          const uri = v.voiceURI || v.name || '';
+          const label = v.lang ? `${v.name} (${v.lang})` : v.name;
+          return `<option value="${escapeHTML(uri)}">${escapeHTML(label)}</option>`;
+        })
+      ].join('');
+      if (globalVoiceSel.innerHTML !== optionsHTML) {
+        globalVoiceSel.innerHTML = optionsHTML;
+      }
+      globalVoiceSel.value = cfg.voiceURI || '';
+    }
+
+    const rateInput = $('#sm-tts-rate');
+    if (rateInput && document.activeElement !== rateInput) rateInput.value = String(cfg.rate);
+    setText('sm-tts-rate-val', `${cfg.rate.toFixed(2)}x`);
+
+    const pitchInput = $('#sm-tts-pitch');
+    if (pitchInput && document.activeElement !== pitchInput) pitchInput.value = String(cfg.pitch);
+    setText('sm-tts-pitch-val', `${cfg.pitch.toFixed(2)}x`);
+
+    const volInput = $('#sm-tts-volume');
+    if (volInput && document.activeElement !== volInput) volInput.value = String(cfg.volume);
+    setText('sm-tts-volume-val', `${Math.round(cfg.volume * 100)}%`);
+
+    const factionsEl = $('#sm-tts-factions');
+    if (factionsEl) {
+      const activeRaceCtrl = document.activeElement?.dataset?.ttsFactionRate
+        || document.activeElement?.dataset?.ttsFactionPitch
+        || document.activeElement?.dataset?.ttsFactionVoice
+        || '';
+      if (!activeRaceCtrl || force) {
+        factionsEl.innerHTML = ANDROMEDA_RACES.map(race => {
+          const ov = cfg.factions?.[race.id] || {};
+          const effRate = ov.rate ?? Math.max(0.5, Math.min(2.0, (race.voice?.rate ?? 1.0) * cfg.rate));
+          const effPitch = ov.pitch ?? Math.max(0.3, Math.min(2.0, (race.voice?.pitch ?? 1.0) * cfg.pitch));
+          const hasOv = Boolean(ov.voiceURI || ov.rate != null || ov.pitch != null);
+          const voiceOptions = [
+            '<option value="">Use Global Voice</option>',
+            ...voices.map(v => {
+              const uri = v.voiceURI || v.name || '';
+              const label = v.lang ? `${v.name} (${v.lang})` : v.name;
+              const selected = (ov.voiceURI || '') === uri ? 'selected' : '';
+              return `<option value="${escapeHTML(uri)}" ${selected}>${escapeHTML(label)}</option>`;
+            })
+          ].join('');
+          return `
+            <div class="sm-tts-faction-card" data-tts-race="${escapeHTML(race.id)}">
+              <div class="sm-tts-faction-head">
+                <div>
+                  <div class="sm-row-title">${escapeHTML(race.name)} · ${escapeHTML(race.leader)}</div>
+                  <div class="sm-row-sub">Default profile: Pitch ${(race.voice?.pitch ?? 1).toFixed(2)}x · Rate ${(race.voice?.rate ?? 1).toFixed(2)}x${hasOv ? ' · Custom override active' : ''}</div>
+                </div>
+                <div class="sm-row-actions">
+                  <button type="button" data-tts-faction-test="${escapeHTML(race.id)}">Preview</button>
+                  <button type="button" data-tts-faction-reset="${escapeHTML(race.id)}" ${hasOv ? '' : 'disabled'}>Reset</button>
+                </div>
+              </div>
+              <div class="sm-tts-faction-controls">
+                <div class="sm-tts-ctrl">
+                  <label for="sm-tts-fvoice-${escapeHTML(race.id)}"><span>Voice</span></label>
+                  <select id="sm-tts-fvoice-${escapeHTML(race.id)}" data-tts-faction-voice="${escapeHTML(race.id)}">${voiceOptions}</select>
+                </div>
+                <div class="sm-tts-ctrl">
+                  <label for="sm-tts-frate-${escapeHTML(race.id)}"><span>Rate</span><span class="sm-tts-val" data-tts-frate-val="${escapeHTML(race.id)}">${effRate.toFixed(2)}x</span></label>
+                  <input type="range" id="sm-tts-frate-${escapeHTML(race.id)}" data-tts-faction-rate="${escapeHTML(race.id)}" min="0.5" max="1.8" step="0.05" value="${effRate.toFixed(2)}">
+                </div>
+                <div class="sm-tts-ctrl">
+                  <label for="sm-tts-fpitch-${escapeHTML(race.id)}"><span>Pitch</span><span class="sm-tts-val" data-tts-fpitch-val="${escapeHTML(race.id)}">${effPitch.toFixed(2)}x</span></label>
+                  <input type="range" id="sm-tts-fpitch-${escapeHTML(race.id)}" data-tts-faction-pitch="${escapeHTML(race.id)}" min="0.5" max="1.6" step="0.05" value="${effPitch.toFixed(2)}">
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+  }
+
   for (const sel of root.querySelectorAll('[data-bridge-seat]')) {
     listen(sel, 'change', event => {
       const seat = sel.dataset.bridgeSeat;
@@ -1581,6 +1737,132 @@ export function createUI() {
   });
 
   listen(window, 'andromeda:console-audio-changed', syncAudioButton);
+
+  listen($('#sm-tts-toggle'), 'click', event => {
+    const nextEnabled = !getVoiceSettings().enabled;
+    saveVoiceSettings({ enabled: nextEnabled });
+    if (!nextEnabled) stopSpeaking();
+    setText('sm-tts-message', nextEnabled ? 'Text-to-Voice enabled.' : 'Text-to-Voice disabled.');
+    ttsSignature = '';
+    renderTtsSettings(true);
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-tts-voice'), 'change', event => {
+    saveVoiceSettings({ voiceURI: event.currentTarget.value || '' });
+    setText('sm-tts-message', 'Default voice updated.');
+    ttsSignature = '';
+    renderTtsSettings(true);
+  });
+
+  listen($('#sm-tts-rate'), 'input', event => {
+    const val = Number(event.currentTarget.value);
+    saveVoiceSettings({ rate: val });
+    setText('sm-tts-rate-val', `${val.toFixed(2)}x`);
+  });
+
+  listen($('#sm-tts-pitch'), 'input', event => {
+    const val = Number(event.currentTarget.value);
+    saveVoiceSettings({ pitch: val });
+    setText('sm-tts-pitch-val', `${val.toFixed(2)}x`);
+  });
+
+  listen($('#sm-tts-volume'), 'input', event => {
+    const val = Number(event.currentTarget.value);
+    saveVoiceSettings({ volume: val });
+    setText('sm-tts-volume-val', `${Math.round(val * 100)}%`);
+  });
+
+  listen($('#sm-tts-test'), 'click', event => {
+    const res = speakTextWithSettings(
+      'Subspace hail received from the Andromeda frontier. U.S.S. Causality, standing by.'
+    );
+    setText('sm-tts-message', res.ok ? 'Playing global voice test.' : res.reason);
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-tts-reset'), 'click', event => {
+    stopSpeaking();
+    resetVoiceSettings();
+    setText('sm-tts-message', 'Restored default global and per-faction voice settings.');
+    ttsSignature = '';
+    renderTtsSettings(true);
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-tts-factions'), 'change', event => {
+    const sel = event.target.closest('[data-tts-faction-voice]');
+    if (!sel) return;
+    const raceId = sel.dataset.ttsFactionVoice;
+    setFactionVoiceOverride(raceId, { voiceURI: sel.value || '' });
+    setText('sm-tts-message', `Updated voice override for ${raceId}.`);
+    ttsSignature = '';
+    renderTtsSettings(true);
+  });
+
+  listen($('#sm-tts-factions'), 'input', event => {
+    const cssEscape = val => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(val) : String(val));
+    const rateEl = event.target.closest('[data-tts-faction-rate]');
+    if (rateEl) {
+      const raceId = rateEl.dataset.ttsFactionRate;
+      const val = Number(rateEl.value);
+      setFactionVoiceOverride(raceId, { rate: val });
+      const valSpan = root.querySelector(`[data-tts-frate-val="${cssEscape(raceId)}"]`);
+      if (valSpan) valSpan.textContent = `${val.toFixed(2)}x`;
+      const resetBtn = root.querySelector(`[data-tts-faction-reset="${cssEscape(raceId)}"]`);
+      if (resetBtn) resetBtn.disabled = false;
+      return;
+    }
+    const pitchEl = event.target.closest('[data-tts-faction-pitch]');
+    if (pitchEl) {
+      const raceId = pitchEl.dataset.ttsFactionPitch;
+      const val = Number(pitchEl.value);
+      setFactionVoiceOverride(raceId, { pitch: val });
+      const valSpan = root.querySelector(`[data-tts-fpitch-val="${cssEscape(raceId)}"]`);
+      if (valSpan) valSpan.textContent = `${val.toFixed(2)}x`;
+      const resetBtn = root.querySelector(`[data-tts-faction-reset="${cssEscape(raceId)}"]`);
+      if (resetBtn) resetBtn.disabled = false;
+    }
+  });
+
+  listen($('#sm-tts-factions'), 'click', event => {
+    const testBtn = event.target.closest('[data-tts-faction-test]');
+    if (testBtn) {
+      const raceId = testBtn.dataset.ttsFactionTest;
+      const race = ANDROMEDA_RACES.find(r => r.id === raceId);
+      if (race) {
+        const res = speakTextWithSettings(race.greeting, {
+          raceId: race.id,
+          raceVoice: race.voice
+        });
+        setText(
+          'sm-tts-message',
+          res.ok ? `Previewing ${race.leader} (${race.name}).` : res.reason
+        );
+      }
+      releaseMouseFocus(event);
+      return;
+    }
+    const resetBtn = event.target.closest('[data-tts-faction-reset]');
+    if (resetBtn) {
+      const raceId = resetBtn.dataset.ttsFactionReset;
+      clearFactionVoiceOverride(raceId);
+      setText('sm-tts-message', `Cleared voice override for ${raceId}.`);
+      ttsSignature = '';
+      renderTtsSettings(true);
+      releaseMouseFocus(event);
+    }
+  });
+
+  disposers.push(onVoicesChanged(() => {
+    ttsSignature = '';
+    if (opened && active === 'settings') renderTtsSettings(true);
+  }));
+
+  listen(window, 'andromeda:tts-settings-changed', () => {
+    ttsSignature = '';
+    if (opened && active === 'settings') renderTtsSettings();
+  });
 
   for (const tab of root.querySelectorAll('[data-section]')) {
     listen(tab, 'click', event => {
@@ -2045,6 +2327,7 @@ export function createUI() {
     }
   };
 
+  renderTtsSettings();
   refreshLive();
   syncUnread();
   return instance;
