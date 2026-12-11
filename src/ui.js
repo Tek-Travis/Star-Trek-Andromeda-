@@ -26,14 +26,31 @@ import { ANDROMEDA_RACES, getSystemFaction } from './andromedaData.js';
 import {
   getVoiceSettings,
   saveVoiceSettings,
-  setFactionVoiceOverride,
-  clearFactionVoiceOverride,
   resetVoiceSettings,
-  listAvailableVoices,
-  onVoicesChanged,
   stopSpeaking,
-  speakTextWithSettings
+  speakTextWithSettings,
+  getVoiceEngineState,
+  onVoiceStateChanged,
+  preloadKokoroModel,
+  retryKokoroModel,
+  runAudioSelfTest,
+  runStage1RawKokoroTest,
+  runStage2AudioContextTest,
+  runStage3WorkerRawTest,
+  runStage4EffectsTest,
+  playAllRaceSamples,
+  clearVoiceCache,
+  speakSampleLine,
+  unlockVoiceAudio,
+  resumeBlockedVoice,
+  isVoiceDebugEnabled,
+  setVoiceDebugEnabled
 } from './voiceSettings.js';
+import {
+  loadVoiceProfiles,
+  getVoiceProfilesSync,
+  getRacePortraitUrl
+} from './audio/voiceProfiles.js';
 import {
   getProceduralVisualSettings,
   saveProceduralVisualSettings,
@@ -229,9 +246,13 @@ export function createUI() {
     #hud.ae-management .sm-tts-ctrl{display:flex;flex-direction:column;gap:5px}
     #hud.ae-management .sm-tts-ctrl label{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:#d0d0d0}
     #hud.ae-management .sm-tts-val{font-family:monospace;font-variant-numeric:tabular-nums;color:#fff}
-    #hud.ae-management .sm-tts-faction-card{padding:10px 12px;border:1px solid #ffffff24;border-radius:7px;background:#ffffff06;display:flex;flex-direction:column;gap:8px}
-    #hud.ae-management .sm-tts-faction-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
-    #hud.ae-management .sm-tts-faction-controls{display:grid;grid-template-columns:minmax(150px,1.2fr) repeat(2,minmax(130px,1fr));gap:10px;align-items:end}
+    #hud.ae-management .sm-tts-progress-track{width:100%;height:5px;border-radius:999px;background:rgba(255,255,255,.14);overflow:hidden;margin:6px 0}
+    #hud.ae-management .sm-tts-progress-fill{height:100%;width:0%;background:#99ccff;transition:width .18s ease}
+    #hud.ae-management .sm-tts-subtitle{padding:7px 10px;border-radius:6px;border:1px solid rgba(255,255,255,.16);background:rgba(0,0,0,.28);font-size:12px;color:#f3f6fb;margin:6px 0}
+    #hud.ae-management .sm-tts-diag{font-size:11px;color:#b8c7da;font-family:monospace;margin:4px 0 6px}
+    #hud.ae-management .sm-tts-debug-panel{margin-top:12px;padding-top:12px;border-top:1px solid #ffffff29}
+    #hud.ae-management .sm-tts-debug-row{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid #ffffff24;border-radius:7px;background:#ffffff07}
+    #hud.ae-management .sm-tts-debug-thumb{width:44px;height:44px;border-radius:6px;object-fit:contain;background:#0d121a;border:1px solid #ffffff26;flex:none}
     #hud.ae-management .sm-vis-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:4px 0}
     #hud.ae-management .sm-vis-row .sm-actions{margin:0}
     #hud.ae-management .sm-vis-seg{display:inline-flex;flex-wrap:wrap;gap:6px}
@@ -482,39 +503,67 @@ export function createUI() {
                 <p id="sm-visuals-message" class="sm-status-msg" role="status"></p>
               </div>
 
-              <h3>Text-to-Voice (Subspace Hails)</h3>
-              <p class="sm-muted">Customize browser speech synthesis for incoming alien hails and first-contact transmissions. Changes apply immediately and persist locally.</p>
+              <h3 id="sm-tts-heading" title="Subspace Voice Settings">Subspace Voice (Alien Translator)</h3>
+              <p class="sm-muted">Neural alien voices powered locally by Kokoro-82M (packaged with the game — no external download required). Plays independently of Console SFX mute.</p>
               <div class="sm-card" id="sm-tts-global-card">
                 <div class="sm-actions">
-                  <button type="button" id="sm-tts-toggle">Text-to-Voice: Enabled</button>
+                  <button type="button" id="sm-tts-toggle">Voice Audio: Enabled</button>
+                  <button type="button" id="sm-tts-preload">Pre-load Voice Model</button>
                   <button type="button" id="sm-tts-test">Test Voice</button>
-                  <button type="button" id="sm-tts-reset">Reset Voice Defaults</button>
+                  <button type="button" id="sm-tts-resume-audio" hidden>Play Voice</button>
+                  <button type="button" id="sm-tts-stop">Skip / Stop Voice</button>
+                  <button type="button" id="sm-tts-selftest">Audio Self-Test</button>
+                  <button type="button" id="sm-tts-retry" hidden>Retry Kokoro</button>
+                  <button type="button" id="sm-tts-reset">Reset Defaults</button>
                 </div>
                 <div class="sm-tts-grid">
                   <div class="sm-tts-ctrl">
-                    <label for="sm-tts-voice"><span>Default Voice</span></label>
-                    <select id="sm-tts-voice" aria-label="Default Text-to-Voice browser voice">
-                      <option value="">Browser Default Voice</option>
-                    </select>
+                    <label for="sm-tts-test-race"><span>Alien Civilization Voice</span></label>
+                    <select id="sm-tts-test-race" aria-label="Select alien civilization voice to test"></select>
                   </div>
                   <div class="sm-tts-ctrl">
-                    <label for="sm-tts-rate"><span>Global Rate</span><span id="sm-tts-rate-val" class="sm-tts-val">1.00x</span></label>
-                    <input type="range" id="sm-tts-rate" min="0.5" max="1.8" step="0.05" value="1">
-                  </div>
-                  <div class="sm-tts-ctrl">
-                    <label for="sm-tts-pitch"><span>Global Pitch</span><span id="sm-tts-pitch-val" class="sm-tts-val">1.00x</span></label>
-                    <input type="range" id="sm-tts-pitch" min="0.5" max="1.6" step="0.05" value="1">
-                  </div>
-                  <div class="sm-tts-ctrl">
-                    <label for="sm-tts-volume"><span>Volume</span><span id="sm-tts-volume-val" class="sm-tts-val">70%</span></label>
-                    <input type="range" id="sm-tts-volume" min="0" max="1" step="0.05" value="0.7">
+                    <label for="sm-tts-volume"><span>Voice Volume</span><span id="sm-tts-volume-val" class="sm-tts-val">85%</span></label>
+                    <input type="range" id="sm-tts-volume" min="0" max="1" step="0.05" value="0.85">
                   </div>
                 </div>
+                <p id="sm-tts-engine-status" class="sm-muted">Starting packaged Kokoro alien voice engine...</p>
+                <p id="sm-tts-diagnostics" class="sm-tts-diag"></p>
+                <div class="sm-tts-progress-track" id="sm-tts-progress-track" hidden>
+                  <div class="sm-tts-progress-fill" id="sm-tts-progress-fill"></div>
+                </div>
+                <div class="sm-tts-subtitle" id="sm-tts-subtitle" hidden></div>
                 <p id="sm-tts-message" class="sm-status-msg" role="status"></p>
-                <details id="sm-tts-factions-wrap">
-                  <summary>Per-Faction Voice Overrides (10 Andromeda Civilizations)</summary>
-                  <div id="sm-tts-factions" class="sm-list"></div>
-                </details>
+                <div id="sm-tts-stages" class="sm-tts-debug-panel">
+                  <div class="sm-vis-row">
+                    <strong>Kokoro Step-by-Step Diagnostics (Stage 1–4 · logs prefixed <code>[voice]</code> in Console)</strong>
+                  </div>
+                  <div class="sm-actions">
+                    <button type="button" id="sm-tts-stage1">Stage 1: Raw Kokoro (No Worker/FX)</button>
+                    <button type="button" id="sm-tts-stage2">Stage 2: AudioContext &amp; Gain</button>
+                    <button type="button" id="sm-tts-stage3">Stage 3: Worker Raw Audio</button>
+                    <select id="sm-tts-stage4-step" aria-label="Select Stage 4 DSP step">
+                      <option value="bypass">Stage 4 DSP: bypass (raw buffer)</option>
+                      <option value="pitch">Stage 4 DSP: +pitch &amp; scale</option>
+                      <option value="filter">Stage 4 DSP: +filter/ring/dist/warble</option>
+                      <option value="chorus">Stage 4 DSP: +layer/chorus</option>
+                      <option value="full">Stage 4 DSP: full (echo/reverb/comp)</option>
+                    </select>
+                    <button type="button" id="sm-tts-stage4">Run Stage 4 DSP</button>
+                  </div>
+                  <p id="sm-tts-stage-report" class="sm-tts-diag"></p>
+                </div>
+                <div id="sm-tts-debug-panel" class="sm-tts-debug-panel" hidden>
+                  <div class="sm-vis-row">
+                    <strong>Voice Debug Lab (All 10 Civilization Sample Lines)</strong>
+                    <div class="sm-actions">
+                      <button type="button" id="sm-tts-play-all">Play All 10 Races</button>
+                      <button type="button" id="sm-tts-clear-cache">Clear Speech Cache</button>
+                      <button type="button" id="sm-tts-debug-hide">Hide Lab</button>
+                    </div>
+                  </div>
+                  <p class="sm-muted">Plays each race's tuned profile and <code>sampleLine</code> directly from <code>voices_acff40ec.json</code>.</p>
+                  <div id="sm-tts-debug-list" class="sm-list"></div>
+                </div>
               </div>
 
               <h3>Save and load expedition</h3>
@@ -1541,97 +1590,183 @@ export function createUI() {
   function renderTtsSettings(force = false) {
     if (disposed) return;
     const cfg = getVoiceSettings();
-    const voices = listAvailableVoices();
-    const voiceKey = voices.map(v => `${v.voiceURI}|${v.name}|${v.lang}`).join(';');
-    const sig = JSON.stringify([cfg, voiceKey]);
+    const vState = getVoiceEngineState();
+    const debugOn = isVoiceDebugEnabled();
+    const profiles = getVoiceProfilesSync();
+    if (!profiles) {
+      void loadVoiceProfiles().then(() => {
+        ttsSignature = '';
+        if (!disposed && opened && active === 'settings') renderTtsSettings(true);
+      }).catch(() => {});
+    }
+
+    const raceOptions = profiles
+      ? Object.entries(profiles).map(([id, p]) => ({
+        id,
+        label: `${p.name || id} — ${p.leader || id}`
+      }))
+      : ANDROMEDA_RACES.map(r => ({
+        id: r.id,
+        label: `${r.name} — ${r.leader}`
+      }));
+    const selectedRaceId = raceOptions.some(r => r.id === cfg.selectedTestRace)
+      ? cfg.selectedTestRace
+      : (raceOptions[0]?.id || 'vorrak');
+
+    const sig = JSON.stringify([
+      cfg.enabled,
+      cfg.volume,
+      selectedRaceId,
+      vState.status,
+      vState.stage,
+      vState.progress,
+      vState.sentenceIndex,
+      vState.sentenceTotal,
+      vState.elapsedSec,
+      vState.lastLatencyMs,
+      vState.voicesWarmed,
+      vState.voicesTotal,
+      vState.audioContextState,
+      vState.workerReady,
+      vState.device,
+      vState.needsAudioUnlock,
+      vState.cacheSize,
+      vState.error,
+      vState.stageReport,
+      vState.subtitle,
+      debugOn,
+      Boolean(profiles)
+    ]);
     if (!force && sig === ttsSignature) return;
     ttsSignature = sig;
 
     const toggleBtn = $('#sm-tts-toggle');
     if (toggleBtn) {
       toggleBtn.textContent = cfg.enabled
-        ? 'Text-to-Voice: Enabled'
-        : 'Text-to-Voice: Disabled';
+        ? 'Voice Audio: Enabled'
+        : 'Voice Audio: Disabled';
     }
 
-    const globalVoiceSel = $('#sm-tts-voice');
-    if (globalVoiceSel) {
-      const optionsHTML = [
-        '<option value="">Browser Default Voice</option>',
-        ...voices.map(v => {
-          const uri = v.voiceURI || v.name || '';
-          const label = v.lang ? `${v.name} (${v.lang})` : v.name;
-          return `<option value="${escapeHTML(uri)}">${escapeHTML(label)}</option>`;
-        })
-      ].join('');
-      if (globalVoiceSel.innerHTML !== optionsHTML) {
-        globalVoiceSel.innerHTML = optionsHTML;
+    const preloadBtn = $('#sm-tts-preload');
+    if (preloadBtn) {
+      preloadBtn.disabled = vState.status === 'loading' || Boolean(vState.device);
+      preloadBtn.textContent = vState.status === 'loading'
+        ? `Loading (${vState.progress}% · ${vState.elapsedSec}s)...`
+        : vState.device
+          ? `Kokoro Ready (${vState.device.toUpperCase()})`
+          : 'Pre-load Voice Model';
+    }
+
+    const retryBtn = $('#sm-tts-retry');
+    if (retryBtn) {
+      const showRetry = vState.status === 'error'
+        || Boolean(vState.error)
+        || (vState.status === 'loading' && vState.elapsedSec >= 30);
+      retryBtn.hidden = !showRetry;
+    }
+
+    const resumeAudioBtn = $('#sm-tts-resume-audio');
+    if (resumeAudioBtn) {
+      resumeAudioBtn.hidden = !vState.needsAudioUnlock && vState.status !== 'blocked';
+    }
+
+    const stopBtn = $('#sm-tts-stop');
+    if (stopBtn) {
+      const busy = vState.status === 'loading' || vState.status === 'generating' || vState.status === 'speaking' || vState.status === 'blocked';
+      stopBtn.disabled = !busy;
+    }
+
+    const raceSel = $('#sm-tts-test-race');
+    if (raceSel) {
+      const optionsHTML = raceOptions
+        .map(r => `<option value="${escapeHTML(r.id)}">${escapeHTML(r.label)}</option>`)
+        .join('');
+      if (raceSel.innerHTML !== optionsHTML) {
+        raceSel.innerHTML = optionsHTML;
       }
-      globalVoiceSel.value = cfg.voiceURI || '';
+      raceSel.value = selectedRaceId;
     }
-
-    const rateInput = $('#sm-tts-rate');
-    if (rateInput && document.activeElement !== rateInput) rateInput.value = String(cfg.rate);
-    setText('sm-tts-rate-val', `${cfg.rate.toFixed(2)}x`);
-
-    const pitchInput = $('#sm-tts-pitch');
-    if (pitchInput && document.activeElement !== pitchInput) pitchInput.value = String(cfg.pitch);
-    setText('sm-tts-pitch-val', `${cfg.pitch.toFixed(2)}x`);
 
     const volInput = $('#sm-tts-volume');
     if (volInput && document.activeElement !== volInput) volInput.value = String(cfg.volume);
     setText('sm-tts-volume-val', `${Math.round(cfg.volume * 100)}%`);
 
-    const factionsEl = $('#sm-tts-factions');
-    if (factionsEl) {
-      const activeRaceCtrl = document.activeElement?.dataset?.ttsFactionRate
-        || document.activeElement?.dataset?.ttsFactionPitch
-        || document.activeElement?.dataset?.ttsFactionVoice
-        || '';
-      if (!activeRaceCtrl || force) {
-        factionsEl.innerHTML = ANDROMEDA_RACES.map(race => {
-          const ov = cfg.factions?.[race.id] || {};
-          const effRate = ov.rate ?? Math.max(0.5, Math.min(2.0, (race.voice?.rate ?? 1.0) * cfg.rate));
-          const effPitch = ov.pitch ?? Math.max(0.3, Math.min(2.0, (race.voice?.pitch ?? 1.0) * cfg.pitch));
-          const hasOv = Boolean(ov.voiceURI || ov.rate != null || ov.pitch != null);
-          const voiceOptions = [
-            '<option value="">Use Global Voice</option>',
-            ...voices.map(v => {
-              const uri = v.voiceURI || v.name || '';
-              const label = v.lang ? `${v.name} (${v.lang})` : v.name;
-              const selected = (ov.voiceURI || '') === uri ? 'selected' : '';
-              return `<option value="${escapeHTML(uri)}" ${selected}>${escapeHTML(label)}</option>`;
-            })
-          ].join('');
-          return `
-            <div class="sm-tts-faction-card" data-tts-race="${escapeHTML(race.id)}">
-              <div class="sm-tts-faction-head">
-                <div>
-                  <div class="sm-row-title">${escapeHTML(race.name)} · ${escapeHTML(race.leader)}</div>
-                  <div class="sm-row-sub">Default profile: Pitch ${(race.voice?.pitch ?? 1).toFixed(2)}x · Rate ${(race.voice?.rate ?? 1).toFixed(2)}x${hasOv ? ' · Custom override active' : ''}</div>
+    setText(
+      'sm-tts-engine-status',
+      `${vState.statusText}${vState.cacheSize ? ` · ${vState.cacheSize} line${vState.cacheSize === 1 ? '' : 's'} cached` : ''}`
+    );
+
+    const latencyNote = vState.lastLatencyMs
+      ? ` · First-chunk: ${(vState.lastLatencyMs / 1000).toFixed(1)}s`
+      : '';
+    setText(
+      'sm-tts-diagnostics',
+      `Stage: ${vState.stage || vState.status} · Worker: ${vState.workerReady ? 'active' : 'off'} · Voices warmed: ${vState.voicesWarmed}/${vState.voicesTotal} · Speaker output: ${vState.audioContextState}${latencyNote}`
+    );
+    setText(
+      'sm-tts-stage-report',
+      vState.stageReport || 'Click Stage 1 → Stage 2 → Stage 3 → Stage 4 in order to isolate Kokoro generation, worker transfer, and DSP effects.'
+    );
+
+    const progressTrack = $('#sm-tts-progress-track');
+    const progressFill = $('#sm-tts-progress-fill');
+    if (progressTrack && progressFill) {
+      const isLoading = vState.status === 'loading';
+      const isSynthChunks = vState.status === 'generating' && vState.sentenceTotal > 0;
+      progressTrack.hidden = !isLoading && !isSynthChunks;
+      if (isLoading) {
+        progressFill.style.width = `${Math.max(4, Math.min(100, vState.progress || 0))}%`;
+      } else if (isSynthChunks) {
+        const pct = Math.round(((Math.max(1, vState.sentenceIndex) - 0.5) / vState.sentenceTotal) * 100);
+        progressFill.style.width = `${Math.max(8, Math.min(98, pct))}%`;
+      } else {
+        progressFill.style.width = '0%';
+      }
+    }
+
+    const subtitleEl = $('#sm-tts-subtitle');
+    if (subtitleEl) {
+      const showSub = Boolean(vState.subtitle?.visible && vState.subtitle?.text);
+      subtitleEl.hidden = !showSub;
+      if (showSub) {
+        const spk = vState.subtitle.speaker ? `${vState.subtitle.speaker}: ` : '';
+        subtitleEl.textContent = `${spk}${vState.subtitle.text}`;
+      }
+    }
+
+    const debugPanel = $('#sm-tts-debug-panel');
+    const debugList = $('#sm-tts-debug-list');
+    if (debugPanel && debugList) {
+      debugPanel.hidden = !debugOn;
+      if (debugOn) {
+        if (!profiles) {
+          debugList.innerHTML = '<p class="sm-muted">Loading voice profiles from voices_acff40ec.json...</p>';
+          void loadVoiceProfiles().then(() => {
+            ttsSignature = '';
+            if (!disposed) renderTtsSettings(true);
+          }).catch(err => {
+            if (!disposed && debugList) {
+              debugList.innerHTML = `<p class="sm-muted">Could not load voice profiles: ${escapeHTML(err?.message || String(err))}</p>`;
+            }
+          });
+        } else {
+          debugList.innerHTML = Object.entries(profiles).map(([raceId, p]) => {
+            const imgUrl = getRacePortraitUrl(raceId);
+            return `
+              <div class="sm-tts-debug-row" data-debug-race="${escapeHTML(raceId)}">
+                ${imgUrl ? `<img class="sm-tts-debug-thumb" src="${escapeHTML(imgUrl)}" alt="${escapeHTML(p.leader || raceId)}" referrerpolicy="no-referrer">` : ''}
+                <div class="sm-row-main">
+                  <div class="sm-row-title">${escapeHTML(p.name || raceId)} · ${escapeHTML(p.leader || '')}</div>
+                  <div class="sm-row-sub">${escapeHTML(p.voice)} · pace ${p.pace} · scale ${p.scale} · pitch ${p.pitch} · ${escapeHTML(p.filt || 'none')} · gain ${p.gain}</div>
+                  <div class="sm-row-sub">“${escapeHTML(p.sampleLine || '')}”</div>
                 </div>
                 <div class="sm-row-actions">
-                  <button type="button" data-tts-faction-test="${escapeHTML(race.id)}">Preview</button>
-                  <button type="button" data-tts-faction-reset="${escapeHTML(race.id)}" ${hasOv ? '' : 'disabled'}>Reset</button>
+                  <button type="button" data-tts-debug-speak="${escapeHTML(raceId)}">Speak Sample</button>
                 </div>
               </div>
-              <div class="sm-tts-faction-controls">
-                <div class="sm-tts-ctrl">
-                  <label for="sm-tts-fvoice-${escapeHTML(race.id)}"><span>Voice</span></label>
-                  <select id="sm-tts-fvoice-${escapeHTML(race.id)}" data-tts-faction-voice="${escapeHTML(race.id)}">${voiceOptions}</select>
-                </div>
-                <div class="sm-tts-ctrl">
-                  <label for="sm-tts-frate-${escapeHTML(race.id)}"><span>Rate</span><span class="sm-tts-val" data-tts-frate-val="${escapeHTML(race.id)}">${effRate.toFixed(2)}x</span></label>
-                  <input type="range" id="sm-tts-frate-${escapeHTML(race.id)}" data-tts-faction-rate="${escapeHTML(race.id)}" min="0.5" max="1.8" step="0.05" value="${effRate.toFixed(2)}">
-                </div>
-                <div class="sm-tts-ctrl">
-                  <label for="sm-tts-fpitch-${escapeHTML(race.id)}"><span>Pitch</span><span class="sm-tts-val" data-tts-fpitch-val="${escapeHTML(race.id)}">${effPitch.toFixed(2)}x</span></label>
-                  <input type="range" id="sm-tts-fpitch-${escapeHTML(race.id)}" data-tts-faction-pitch="${escapeHTML(race.id)}" min="0.5" max="1.6" step="0.05" value="${effPitch.toFixed(2)}">
-                </div>
-              </div>
-            </div>
-          `;
-        }).join('');
+            `;
+          }).join('');
+        }
       }
     }
   }
@@ -1874,126 +2009,226 @@ export function createUI() {
     if (opened && active === 'settings') renderVisualSettings(true);
   }));
 
+  let debugHeadingClicks = 0;
+  let debugHeadingTimer = null;
+
+  listen($('#sm-tts-heading'), 'click', () => {
+    debugHeadingClicks += 1;
+    clearTimeout(debugHeadingTimer);
+    debugHeadingTimer = setTimeout(() => { debugHeadingClicks = 0; }, 1800);
+    if (debugHeadingClicks >= 5) {
+      debugHeadingClicks = 0;
+      const next = !isVoiceDebugEnabled();
+      setVoiceDebugEnabled(next);
+      setText('sm-tts-message', next ? 'Voice Debug Lab unlocked.' : 'Voice Debug Lab hidden.');
+      ttsSignature = '';
+      renderTtsSettings(true);
+    }
+  });
+
   listen($('#sm-tts-toggle'), 'click', event => {
+    unlockVoiceAudio();
     const nextEnabled = !getVoiceSettings().enabled;
     saveVoiceSettings({ enabled: nextEnabled });
     if (!nextEnabled) stopSpeaking();
-    setText('sm-tts-message', nextEnabled ? 'Text-to-Voice enabled.' : 'Text-to-Voice disabled.');
+    setText('sm-tts-message', nextEnabled ? 'Subspace voice audio enabled.' : 'Subspace voice audio disabled (subtitles still show).');
     ttsSignature = '';
     renderTtsSettings(true);
     releaseMouseFocus(event);
   });
 
-  listen($('#sm-tts-voice'), 'change', event => {
-    saveVoiceSettings({ voiceURI: event.currentTarget.value || '' });
-    setText('sm-tts-message', 'Default voice updated.');
+  listen($('#sm-tts-preload'), 'click', async event => {
+    unlockVoiceAudio();
+    setText('sm-tts-message', 'Loading packaged Kokoro alien voice model...');
+    const res = await preloadKokoroModel();
+    if (!res.ok) setText('sm-tts-message', res.reason);
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-tts-test-race'), 'change', event => {
+    const raceId = event.currentTarget.value || 'vorrak';
+    saveVoiceSettings({ selectedTestRace: raceId });
+    setText('sm-tts-message', `Selected ${raceId} voice profile. Click Test Voice to play.`);
     ttsSignature = '';
     renderTtsSettings(true);
   });
 
-  listen($('#sm-tts-rate'), 'input', event => {
-    const val = Number(event.currentTarget.value);
-    saveVoiceSettings({ rate: val });
-    setText('sm-tts-rate-val', `${val.toFixed(2)}x`);
-  });
-
-  listen($('#sm-tts-pitch'), 'input', event => {
-    const val = Number(event.currentTarget.value);
-    saveVoiceSettings({ pitch: val });
-    setText('sm-tts-pitch-val', `${val.toFixed(2)}x`);
-  });
-
   listen($('#sm-tts-volume'), 'input', event => {
+    unlockVoiceAudio();
     const val = Number(event.currentTarget.value);
     saveVoiceSettings({ volume: val });
     setText('sm-tts-volume-val', `${Math.round(val * 100)}%`);
   });
 
-  listen($('#sm-tts-test'), 'click', event => {
-    const res = speakTextWithSettings(
-      'Subspace hail received from the Andromeda frontier. U.S.S. Causality, standing by.'
+  listen($('#sm-tts-test'), 'click', async event => {
+    unlockVoiceAudio();
+    const selectedId = $('#sm-tts-test-race')?.value || getVoiceSettings().selectedTestRace || 'vorrak';
+    const profiles = getVoiceProfilesSync();
+    if (profiles?.[selectedId]) {
+      const res = await speakSampleLine(selectedId);
+      setText('sm-tts-message', res.ok ? `Testing ${profiles[selectedId].name} (${profiles[selectedId].leader})...` : res.reason);
+    } else {
+      const raceMeta = ANDROMEDA_RACES.find(r => r.id === selectedId);
+      const res = speakTextWithSettings(
+        raceMeta?.greeting || 'Subspace hail received from the Andromeda frontier. U.S.S. Causality, standing by.',
+        { raceId: selectedId, speaker: raceMeta?.leader || 'Subspace Envoy' }
+      );
+      setText('sm-tts-message', res.ok ? `Testing ${raceMeta?.name || selectedId}...` : res.reason);
+    }
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-tts-resume-audio'), 'click', async event => {
+    const res = await resumeBlockedVoice();
+    setText('sm-tts-message', res.ok ? 'Playing alien transmission...' : res.reason);
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-tts-stop'), 'click', event => {
+    stopSpeaking();
+    setText('sm-tts-message', 'Stopped voice playback.');
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-tts-selftest'), 'click', async event => {
+    const res = await runAudioSelfTest();
+    setText(
+      'sm-tts-message',
+      res.ok
+        ? `Web Audio self-test passed (state: ${res.audioContextState}; heard 2-tone starship chime).`
+        : res.reason
     );
-    setText('sm-tts-message', res.ok ? 'Playing global voice test.' : res.reason);
+    ttsSignature = '';
+    renderTtsSettings(true);
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-tts-stage1'), 'click', async event => {
+    setText('sm-tts-message', 'Stage 1: Loading raw Kokoro on main thread (no worker, no effects)...');
+    const res = await runStage1RawKokoroTest();
+    if (!res.ok && !res.cancelled) {
+      setText('sm-tts-message', res.reason);
+    } else if (res.ok) {
+      setText('sm-tts-message', `Stage 1 playing raw "Hello from Andromeda" (${res.stats.sampleCount} samples, peak ${res.stats.peak.toFixed(4)}).`);
+    }
+    ttsSignature = '';
+    renderTtsSettings(true);
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-tts-stage2'), 'click', async event => {
+    const res = await runStage2AudioContextTest();
+    setText(
+      'sm-tts-message',
+      res.ok
+        ? `Stage 2 passed: AudioContext=${res.audioContextState}, gain=${res.gain.toFixed(3)}.`
+        : res.reason
+    );
+    ttsSignature = '';
+    renderTtsSettings(true);
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-tts-stage3'), 'click', async event => {
+    setText('sm-tts-message', 'Stage 3: Requesting raw Float32Array from Web Worker (no effects)...');
+    const res = await runStage3WorkerRawTest();
+    if (!res.ok && !res.cancelled) {
+      setText('sm-tts-message', res.reason);
+    } else if (res.ok) {
+      setText('sm-tts-message', `Stage 3 playing worker raw PCM (${res.stats.sampleCount} samples, peak ${res.stats.peak.toFixed(4)}).`);
+    }
+    ttsSignature = '';
+    renderTtsSettings(true);
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-tts-stage4'), 'click', async event => {
+    const selectedId = $('#sm-tts-test-race')?.value || getVoiceSettings().selectedTestRace || 'vorrak';
+    const effectStage = $('#sm-tts-stage4-step')?.value || 'bypass';
+    setText('sm-tts-message', `Stage 4: Running "${effectStage}" DSP test on ${selectedId}...`);
+    const res = await runStage4EffectsTest(effectStage, selectedId);
+    if (!res.ok && !res.cancelled) {
+      setText('sm-tts-message', res.reason);
+    }
+    ttsSignature = '';
+    renderTtsSettings(true);
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-tts-retry'), 'click', async event => {
+    setText('sm-tts-message', 'Retrying Kokoro neural voice engine...');
+    const res = await retryKokoroModel();
+    if (!res.ok) setText('sm-tts-message', res.reason);
+    ttsSignature = '';
+    renderTtsSettings(true);
     releaseMouseFocus(event);
   });
 
   listen($('#sm-tts-reset'), 'click', event => {
     stopSpeaking();
     resetVoiceSettings();
-    setText('sm-tts-message', 'Restored default global and per-faction voice settings.');
+    setText('sm-tts-message', 'Restored default subspace voice settings.');
     ttsSignature = '';
     renderTtsSettings(true);
     releaseMouseFocus(event);
   });
 
-  listen($('#sm-tts-factions'), 'change', event => {
-    const sel = event.target.closest('[data-tts-faction-voice]');
-    if (!sel) return;
-    const raceId = sel.dataset.ttsFactionVoice;
-    setFactionVoiceOverride(raceId, { voiceURI: sel.value || '' });
-    setText('sm-tts-message', `Updated voice override for ${raceId}.`);
+  listen($('#sm-tts-play-all'), 'click', async event => {
+    unlockVoiceAudio();
+    setText('sm-tts-message', 'Starting sequential playback of all 10 race sample lines...');
+    const res = await playAllRaceSamples({
+      onRaceStart: ({ index, total, profile }) => {
+        if (!disposed) {
+          setText('sm-tts-message', `Playing ${index}/${total}: ${profile.name} (${profile.leader})...`);
+        }
+      }
+    });
+    if (!disposed) {
+      setText(
+        'sm-tts-message',
+        res.ok
+          ? `Finished playing all ${res.played} alien voices.`
+          : (res.cancelled ? 'Sequential playback stopped.' : (res.reason || 'Sequential playback stopped.'))
+      );
+    }
+    releaseMouseFocus(event);
+  });
+
+  listen($('#sm-tts-clear-cache'), 'click', event => {
+    clearVoiceCache();
+    setText('sm-tts-message', 'Cleared in-memory speech cache.');
     ttsSignature = '';
     renderTtsSettings(true);
+    releaseMouseFocus(event);
   });
 
-  listen($('#sm-tts-factions'), 'input', event => {
-    const cssEscape = val => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(val) : String(val));
-    const rateEl = event.target.closest('[data-tts-faction-rate]');
-    if (rateEl) {
-      const raceId = rateEl.dataset.ttsFactionRate;
-      const val = Number(rateEl.value);
-      setFactionVoiceOverride(raceId, { rate: val });
-      const valSpan = root.querySelector(`[data-tts-frate-val="${cssEscape(raceId)}"]`);
-      if (valSpan) valSpan.textContent = `${val.toFixed(2)}x`;
-      const resetBtn = root.querySelector(`[data-tts-faction-reset="${cssEscape(raceId)}"]`);
-      if (resetBtn) resetBtn.disabled = false;
-      return;
-    }
-    const pitchEl = event.target.closest('[data-tts-faction-pitch]');
-    if (pitchEl) {
-      const raceId = pitchEl.dataset.ttsFactionPitch;
-      const val = Number(pitchEl.value);
-      setFactionVoiceOverride(raceId, { pitch: val });
-      const valSpan = root.querySelector(`[data-tts-fpitch-val="${cssEscape(raceId)}"]`);
-      if (valSpan) valSpan.textContent = `${val.toFixed(2)}x`;
-      const resetBtn = root.querySelector(`[data-tts-faction-reset="${cssEscape(raceId)}"]`);
-      if (resetBtn) resetBtn.disabled = false;
-    }
+  listen($('#sm-tts-debug-hide'), 'click', event => {
+    setVoiceDebugEnabled(false);
+    setText('sm-tts-message', 'Voice Debug Lab hidden.');
+    ttsSignature = '';
+    renderTtsSettings(true);
+    releaseMouseFocus(event);
   });
 
-  listen($('#sm-tts-factions'), 'click', event => {
-    const testBtn = event.target.closest('[data-tts-faction-test]');
-    if (testBtn) {
-      const raceId = testBtn.dataset.ttsFactionTest;
-      const race = ANDROMEDA_RACES.find(r => r.id === raceId);
-      if (race) {
-        const res = speakTextWithSettings(race.greeting, {
-          raceId: race.id,
-          raceVoice: race.voice
-        });
-        setText(
-          'sm-tts-message',
-          res.ok ? `Previewing ${race.leader} (${race.name}).` : res.reason
-        );
-      }
-      releaseMouseFocus(event);
-      return;
-    }
-    const resetBtn = event.target.closest('[data-tts-faction-reset]');
-    if (resetBtn) {
-      const raceId = resetBtn.dataset.ttsFactionReset;
-      clearFactionVoiceOverride(raceId);
-      setText('sm-tts-message', `Cleared voice override for ${raceId}.`);
-      ttsSignature = '';
-      renderTtsSettings(true);
-      releaseMouseFocus(event);
-    }
+  listen($('#sm-tts-debug-list'), 'click', async event => {
+    const btn = event.target.closest('[data-tts-debug-speak]');
+    if (!btn) return;
+    unlockVoiceAudio();
+    const raceId = btn.dataset.ttsDebugSpeak;
+    const res = await speakSampleLine(raceId);
+    setText('sm-tts-message', res.ok ? `Speaking ${raceId} sample line...` : res.reason);
+    releaseMouseFocus(event);
   });
 
-  disposers.push(onVoicesChanged(() => {
+  disposers.push(onVoiceStateChanged(() => {
+    ttsSignature = '';
+    if (opened && active === 'settings') renderTtsSettings();
+  }));
+
+  listen(window, 'andromeda:voice-debug-changed', () => {
     ttsSignature = '';
     if (opened && active === 'settings') renderTtsSettings(true);
-  }));
+  });
 
   listen(window, 'andromeda:tts-settings-changed', () => {
     ttsSignature = '';

@@ -4,7 +4,7 @@
  */
 
 import { ANDROMEDA_RACES, getSystemFaction, getFactionHomeSystem } from './andromedaData.js';
-import { speakTextWithSettings } from './voiceSettings.js';
+import { speakTextWithSettings, prefetchRaceLines } from './voiceSettings.js';
 
 const DIPLO_STORAGE_KEY = 'andromeda.diplomacy.v1';
 const STARTING_CREDITS = 1500;
@@ -180,9 +180,18 @@ export function recordScienceScan(targetKey, label) {
   return { firstScan: true, reward, credits: state.credits };
 }
 
-export function speakLeaderLine(raceId, text) {
-  const race = ANDROMEDA_RACES.find(r => r.id === raceId);
-  speakTextWithSettings(text, { raceId, raceVoice: race?.voice || null });
+export function speakLeaderLine(raceId, text, prefetchLines = null) {
+  const race = raceId ? ANDROMEDA_RACES.find(r => r.id === raceId) : null;
+  return speakTextWithSettings(text, {
+    raceId,
+    raceVoice: race?.voice || null,
+    speaker: race?.leader || 'Subspace Transmission',
+    prefetchLines
+  });
+}
+
+export function prefetchLeaderLines(raceId, lines) {
+  return prefetchRaceLines(raceId, lines);
 }
 
 export function buildHailSession(systemID) {
@@ -218,12 +227,24 @@ export function buildHailSession(systemID) {
     }
   ];
 
+  const spokenGreeting = status.band <= -3
+    ? `You are unwelcome here, intruder. Leave ${systemID} immediately.`
+    : faction.greeting;
+
+  const prefetchLines = [
+    'Well spoken, Captain. Our ships will note your transponder favorably.',
+    'We appreciate the updated sensor logs, Captain.',
+    status.tradeAllowed
+      ? 'Trade channel authenticated. Opening cargo barter ledger.'
+      : 'Very well—our orbital merchants will honor your barter request.'
+  ];
+
   return {
     systemID,
     faction: status,
-    greeting: status.band <= -3
-      ? `${status.leader}: "You are unwelcome here, intruder. Leave ${systemID} immediately."`
-      : `${status.leader}: "${faction.greeting}"`,
+    greeting: `${status.leader}: "${spokenGreeting}"`,
+    spokenGreeting,
+    prefetchLines,
     choices
   };
 }
@@ -244,10 +265,11 @@ export function resolveHailChoice(systemID, choiceId) {
       delta,
       `Diplomatic channel roll ${roll}${mod >= 0 ? '+' : ''}${mod}=${total}`
     );
-    const line = success
-      ? `${faction.leader}: "Well spoken, Captain. Our ships will note your transponder favorably."`
-      : `${faction.leader}: "Empty words from an unknown hull. Prove your intentions with actions."`;
-    speakLeaderLine(faction.id, line);
+    const spoken = success
+      ? 'Well spoken, Captain. Our ships will note your transponder favorably.'
+      : 'Empty words from an unknown hull. Prove your intentions with actions.';
+    const line = `${faction.leader}: "${spoken}"`;
+    speakLeaderLine(faction.id, spoken);
     return {
       ok: true,
       roll,
@@ -265,10 +287,11 @@ export function resolveHailChoice(systemID, choiceId) {
     state.scannedTargets[alreadyKey] = new Date().toISOString();
     state.credits += bonusCredits;
     const next = adjustReputation(faction.id, bonusCredits > 0 ? 7 : 2, 'Shared stellar cartography');
-    const line = bonusCredits > 0
-      ? `${faction.leader}: "Fascinating Milky Way astrometrics! Take ${bonusCredits} CR for the archive."`
-      : `${faction.leader}: "We appreciate the updated sensor logs, Captain."`;
-    speakLeaderLine(faction.id, line);
+    const spoken = bonusCredits > 0
+      ? `Fascinating Milky Way astrometrics! Take ${bonusCredits} CR for the archive.`
+      : 'We appreciate the updated sensor logs, Captain.';
+    const line = `${faction.leader}: "${spoken}"`;
+    speakLeaderLine(faction.id, spoken);
     return {
       ok: true,
       delta: bonusCredits > 0 ? 7 : 2,
@@ -281,8 +304,9 @@ export function resolveHailChoice(systemID, choiceId) {
 
   if (choiceId === 'trade') {
     if (status.tradeAllowed) {
-      const line = `${faction.leader}: "Trade channel authenticated. Opening cargo barter ledger."`;
-      speakLeaderLine(faction.id, line);
+      const spoken = 'Trade channel authenticated. Opening cargo barter ledger.';
+      const line = `${faction.leader}: "${spoken}"`;
+      speakLeaderLine(faction.id, spoken);
       return {
         ok: true,
         faction: status,
@@ -293,10 +317,11 @@ export function resolveHailChoice(systemID, choiceId) {
     const success = total >= 11;
     const delta = success ? 12 : -2;
     const next = adjustReputation(faction.id, delta, success ? 'Trade permit granted' : 'Trade request rebuffed');
-    const line = next.tradeAllowed
-      ? `${faction.leader}: "Very well—our orbital merchants will honor your barter request."`
-      : `${faction.leader}: "Your standing (${next.bandLabel}) is insufficient for trade clearance."`;
-    speakLeaderLine(faction.id, line);
+    const spoken = next.tradeAllowed
+      ? 'Very well—our orbital merchants will honor your barter request.'
+      : `Your standing (${next.bandLabel}) is insufficient for trade clearance.`;
+    const line = `${faction.leader}: "${spoken}"`;
+    speakLeaderLine(faction.id, spoken);
     return {
       ok: true,
       delta,
@@ -309,10 +334,11 @@ export function resolveHailChoice(systemID, choiceId) {
   // 'firm'
   const delta = faction.id === 'vorrak' ? 4 : -4;
   const next = adjustReputation(faction.id, delta, 'Asserted defensive perimeter');
-  const line = faction.id === 'vorrak'
-    ? `${faction.leader}: "Hah! A Starfleet vessel with teeth. Perhaps you earn some respect."`
-    : `${faction.leader}: "Hostile posturing is noted in our sensor logs."`;
-  speakLeaderLine(faction.id, line);
+  const spoken = faction.id === 'vorrak'
+    ? 'Hah! A Starfleet vessel with teeth. Perhaps you earn some respect.'
+    : 'Hostile posturing is noted in our sensor logs.';
+  const line = `${faction.leader}: "${spoken}"`;
+  speakLeaderLine(faction.id, spoken);
   return {
     ok: true,
     delta,

@@ -9,6 +9,7 @@
     "preview": "vite preview --host 0.0.0.0 --port 3000"
   },
   "dependencies": {
+    "kokoro-js": "^1.2.1",
     "three": "0.170.0"
   },
   "devDependencies": {

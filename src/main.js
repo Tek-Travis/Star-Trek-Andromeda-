@@ -45,6 +45,7 @@ import {
 import { systemExtent } from './solarSystemGenerator.js';
 import { CONSOLE_SFX, unlockConsoleAudio } from './consoles/lcarsHost.js';
 import { onProceduralVisualSettingsChanged } from './proceduralVisualSettings.js';
+import { preloadKokoroModel } from './voiceSettings.js';
 
 /**
  * Runtime scheduler - expedition save/load + solar systems.
@@ -1634,6 +1635,12 @@ try {
       cause
     );
   });
+
+  // Start Kokoro-82M WASM download and 10-race voice warmup in the background
+  // immediately after launch without blocking the 3D scene startup.
+  setTimeout(() => {
+    void preloadKokoroModel();
+  }, 50);
 
   previous = performance.now();
 
